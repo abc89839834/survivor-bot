@@ -3,7 +3,7 @@
     window.__survivorAutoBotUI.remove();
   }
 
-  const REPLAY_TARGET_TEXT = '再戰';
+  const REPLAY_TARGET_TEXT = '再戰死守雁門關';
   const STATION_BTN_ID = 'btn-town-battle';
   const STATION_BTN_TEXT = '驛站長・出擊';
   const FLOOR_41_TEXT = '第 41 層起';

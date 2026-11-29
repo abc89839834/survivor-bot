@@ -3,7 +3,8 @@
     window.__survivorAutoBotUI.remove();
   }
 
-  const REPLAY_TARGET_TEXT = '再戰死守雁門關';
+  const REPLAY_TARGET_TEXT = '再戰';
+  const RETURN_TOWN_TEXT = '返回揚州主城';
   const STATION_BTN_ID = 'btn-town-battle';
   const STATION_BTN_TEXT = '驛站長・出擊';
   const FLOOR_41_TEXT = '第 41 層起';
@@ -357,15 +358,32 @@
     pendingReplayUntil = 0;
   };
 
+  const hasSiblingReturnTownButton = (replayBtn, returnTownNorm) => {
+    const parent = replayBtn.parentElement;
+    if (!parent) return false;
+
+    const siblings = Array.from(parent.querySelectorAll('button, [role="button"]'));
+    return siblings.some((el) => {
+      if (el === replayBtn) return false;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const text = normalizeText(el.innerText || el.textContent || '');
+      return text.includes(returnTownNorm) && isActuallyInteractable(el);
+    });
+  };
+
   const findReplayButton = () => {
     const targetNorm = normalizeText(REPLAY_TARGET_TEXT);
+    const returnTownNorm = normalizeText(RETURN_TOWN_TEXT);
     const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
+
     for (let i = buttons.length - 1; i >= 0; i--) {
       const btn = buttons[i];
       if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') continue;
       const text = normalizeText(btn.innerText || btn.textContent || '');
-      if (text === targetNorm && isActuallyInteractable(btn)) {
-        return btn;
+      if (text.includes(targetNorm) && isActuallyInteractable(btn)) {
+        if (hasSiblingReturnTownButton(btn, returnTownNorm)) {
+          return btn;
+        }
       }
     }
     return null;
@@ -946,7 +964,5 @@
     remove: cleanup
   };
 
-  console.log('已載入自主掛機控制台（排除聊天室文字誤判）');
+  console.log('已載入自主掛機控制台（需同層存在「返回揚州主城」按鈕才會觸發再戰）');
 })();
-
-

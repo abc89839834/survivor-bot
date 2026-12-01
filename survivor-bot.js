@@ -2,19 +2,50 @@
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
   }
+  if (window.__survivorSpeedUI) {
+    window.__survivorSpeedUI.remove();
+  }
+  if (window.__silverRateTimer) {
+    clearInterval(window.__silverRateTimer);
+    window.__silverRateTimer = null;
+  }
 
   const REPLAY_TARGET_TEXT = '再戰';
   const RETURN_TOWN_TEXT = '返回揚州主城';
   const STATION_BTN_ID = 'btn-town-battle';
   const STATION_BTN_TEXT = '驛站長・出擊';
-  const FLOOR_41_TEXT = '第 41 層起';
   const TOWER_BTN_PREFIX = '★ 登塔挑戰【死守雁門關・';
 
+  const FLOOR_MODE_HIGHEST = 'highest';
+  const FLOOR_MIN = 1;
+  const FLOOR_MAX = 301;
+  const FLOOR_STEP = 5;
+  const DEFAULT_FLOOR = 41;
+  const HIGHEST_FLOOR_DETECT_DELAY_MS = 2000;
+
   const WASD_SEQUENCE = ['W', 'A', 'S', 'D', 'W', 'S', 'A', 'W', 'D', 'S'];
-  const MIN_HOLD_MS = 500;
-  const DEFAULT_HOLD_MS = 1000;
+  const MIN_WASD_HOLD_MS = 500;
+  const DEFAULT_WASD_HOLD_MS = 1000;
+
+  const MIN_SPACE_INTERVAL_MS = 100;
+  const DEFAULT_SPACE_INTERVAL_MS = 500;
+  const KEY_REPEAT_MS = 120;
+
+  // 主城（快節奏 1000ms）與副本（低耗電 5000ms）
+  const TOWN_SCAN_INTERVAL_MS = 1000;
+  const DUNGEON_SCAN_INTERVAL_MS = 5000;
+  const TOWN_CLICK_COOLDOWN_MS = 1000;
+  const TOWN_ENTRY_DELAY_MS = 1000;
+  const REPLAY_CLICK_COOLDOWN_MS = 5000;
   const REPLAY_DELAY_MS = 5000;
-  const TOWN_ACTION_DELAY_MS = 1000;
+
+  const SPEED_OPTIONS = [
+    ...Array.from({ length: 11 }, (_, i) => Number((1 + i * 0.1).toFixed(2))),
+    2.25,
+    2.5,
+    2.75,
+    3
+  ];
 
   const KEY_SPECS = {
     W: { key: 'w', code: 'KeyW', keyCode: 87, which: 87 },
@@ -24,15 +55,161 @@
     SPACE: { key: ' ', code: 'Space', keyCode: 32, which: 32 }
   };
 
-  let townAutoPref = true;
+  // --- 碼表變速器狀態與 API 備份 ---
+  let speedEnabled = false;
+  let speedMultiplier = 1;
+
+  const origRAF = window.requestAnimationFrame.bind(window);
+  const origPerfNow = performance.now.bind(performance);
+  const origDateNow = Date.now.bind(Date);
+  const origTimeout = window.setTimeout.bind(window);
+  const origInterval = window.setInterval.bind(window);
+
+  const getActiveSpeed = () => (speedEnabled ? speedMultiplier : 1.0);
+
+  let lastRawTs = null;
+  let virtualTs = null;
+
+  const mapTimestamp = (rawTs) => {
+    const rate = getActiveSpeed();
+    if (lastRawTs === null) {
+      lastRawTs = rawTs;
+      virtualTs = rawTs;
+      return virtualTs;
+    }
+    const delta = Math.max(0, rawTs - lastRawTs);
+    virtualTs += delta * rate;
+    lastRawTs = rawTs;
+    return virtualTs;
+  };
+
+  let lastRealPerf = origPerfNow();
+  let virtualPerf = lastRealPerf;
+
+  let lastRealDate = origDateNow();
+  let virtualDate = lastRealDate;
+
+  const syncClocks = () => {
+    const nowPerf = origPerfNow();
+    const rate = getActiveSpeed();
+    virtualPerf += (nowPerf - lastRealPerf) * rate;
+    lastRealPerf = nowPerf;
+
+    const nowDate = origDateNow();
+    virtualDate += (nowDate - lastRealDate) * rate;
+    lastRealDate = nowDate;
+  };
+
+  const applySpeedHooks = () => {
+    syncClocks();
+    lastRawTs = null;
+
+    window.requestAnimationFrame = (cb) =>
+      origRAF((rawTs) => {
+        cb(mapTimestamp(rawTs));
+      });
+
+    performance.now = () => {
+      syncClocks();
+      return virtualPerf;
+    };
+
+    Date.now = () => {
+      syncClocks();
+      return Math.floor(virtualDate);
+    };
+
+    window.setTimeout = (fn, delay, ...args) => {
+      const d = Number(delay) || 0;
+      return origTimeout(fn, d / getActiveSpeed(), ...args);
+    };
+
+    window.setInterval = (fn, delay, ...args) => {
+      const d = Number(delay) || 0;
+      return origInterval(fn, d / getActiveSpeed(), ...args);
+    };
+  };
+
+  const restoreSpeedOriginals = () => {
+    syncClocks();
+    lastRawTs = null;
+    window.requestAnimationFrame = origRAF;
+    performance.now = origPerfNow;
+    Date.now = origDateNow;
+    window.setTimeout = origTimeout;
+    window.setInterval = origInterval;
+  };
+
+  // --- 每分鐘銀兩計算模組 ---
+  const parseHudSeconds = () => {
+    const el = document.querySelector('#hud-timer');
+    if (!el) return null;
+    const match = el.textContent.trim().match(/(\d+):(\d{2})/);
+    if (!match) return null;
+    return parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
+  };
+
+  const parseHudSilver = () => {
+    const el = document.querySelector('#hud-silver');
+    if (!el) return null;
+    const match = el.textContent.match(/銀兩[：:]\s*([\d,]+)/);
+    if (!match) return null;
+    return parseInt(match[1].replace(/,/g, ''), 10);
+  };
+
+  const formatWanSilver = (num) => {
+    const n = Math.floor(Number(num) || 0);
+    if (n < 10000) {
+      return `${n}`;
+    }
+    const wan = Math.floor(n / 10000);
+    const remainder = n % 10000;
+    return remainder === 0 ? `${wan}萬` : `${wan}萬${remainder}`;
+  };
+
+  const getSilverRateText = () => {
+    const seconds = parseHudSeconds();
+    const silver = parseHudSilver();
+
+    if (seconds === null || silver === null || seconds <= 0) {
+      return '0銀兩/每分鐘';
+    }
+
+    const perMinute = Math.floor((silver / seconds) * 60);
+    return `${formatWanSilver(perMinute)}銀兩/每分鐘`;
+  };
+
+  const updateSilverRateHud = () => {
+    const silverEl = document.querySelector('#hud-silver');
+    if (!silverEl) return;
+
+    let rateEl = document.querySelector('#hud-silver-per-min');
+    if (!rateEl) {
+      rateEl = document.createElement('div');
+      rateEl.id = 'hud-silver-per-min';
+      rateEl.className = 'hud-silver';
+      if (silverEl.parentNode) {
+        silverEl.parentNode.insertBefore(rateEl, silverEl.nextSibling);
+      }
+    }
+    rateEl.textContent = getSilverRateText();
+  };
+
+  let silverRateTimer = origInterval(updateSilverRateHud, 500);
+  window.__silverRateTimer = silverRateTimer;
+
+  // --- 掛機機器人狀態 ---
+  let townAutoPref = false;
   let spaceEnabled = true;
   let wasdEnabled = true;
   let replayEnabled = true;
 
+  let floorSelection = String(DEFAULT_FLOOR);
+  let stepHoldMs = DEFAULT_WASD_HOLD_MS;
+  let spaceIntervalMs = DEFAULT_SPACE_INTERVAL_MS;
+
   let spaceRunning = false;
   let wasdRunning = false;
-
-  let stepHoldMs = DEFAULT_HOLD_MS;
 
   let spaceRepeatTimer = null;
   let isSpaceDown = false;
@@ -51,20 +228,37 @@
   let townWaitTimer = null;
   let townWaitCountdownInterval = null;
   let townReadyAt = 0;
+  let highestFloorDelayTimer = null;
+  let highestFloorReadyAt = 0;
   let wasInTown = false;
+  let clickedFloorInTown = false;
   let clickedTowerInTown = false;
   let lastTownActionAt = 0;
+
+  let mainLoopTimer = null;
+  let currentScanIntervalMs = 0;
 
   const normalizeText = (str) =>
     (str || '')
       .replace(/[★•◆\s\n\r]+/g, '')
       .trim();
 
-  const sanitizeHoldMs = (val) => {
+  const sanitizeWasdHoldMs = (val) => {
     const num = Number(val);
-    if (!Number.isFinite(num)) return MIN_HOLD_MS;
-    return Math.max(MIN_HOLD_MS, Math.round(num));
+    if (!Number.isFinite(num)) return MIN_WASD_HOLD_MS;
+    return Math.max(MIN_WASD_HOLD_MS, Math.round(num));
   };
+
+  const sanitizeSpaceIntervalMs = (val) => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return MIN_SPACE_INTERVAL_MS;
+    return Math.max(MIN_SPACE_INTERVAL_MS, Math.round(num));
+  };
+
+  const isHighestFloorMode = () => floorSelection === FLOOR_MODE_HIGHEST;
+
+  const getTargetFloorLabel = () =>
+    isHighestFloorMode() ? '當前最高層' : `第 ${Number(floorSelection) || DEFAULT_FLOOR} 層起`;
 
   const getKeyTargets = () => {
     const targets = [window, document];
@@ -110,7 +304,11 @@
     const rect = el.getBoundingClientRect();
     if (rect.width <= 4 || rect.height <= 4) return false;
     const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) < 0.05) {
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      parseFloat(style.opacity) < 0.05
+    ) {
       return false;
     }
     return true;
@@ -214,8 +412,37 @@
     return findRenderedMatch((text) => text.includes(targetNorm), 'button, [role="button"], a');
   };
 
-  const findFloor41Button = () => {
-    const targetNorm = normalizeText(FLOOR_41_TEXT);
+  const findHighestFloorButton = () => {
+    const nodes = Array.from(document.querySelectorAll('button, [role="button"]'));
+    let bestBtn = null;
+    let maxFloor = -Infinity;
+
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (!isRenderedOnScreen(el)) continue;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+
+      const text = normalizeText(el.innerText || el.textContent || '');
+      const match = text.match(/^第(\d+)層起$/);
+      if (!match) continue;
+
+      const floorNum = Number(match[1]);
+      if (Number.isFinite(floorNum) && floorNum > maxFloor) {
+        maxFloor = floorNum;
+        bestBtn = el;
+      }
+    }
+
+    return bestBtn;
+  };
+
+  const findSelectedFloorButton = () => {
+    if (isHighestFloorMode()) {
+      return findHighestFloorButton();
+    }
+    const targetFloor = Number(floorSelection) || DEFAULT_FLOOR;
+    const floorText = `第 ${targetFloor} 層起`;
+    const targetNorm = normalizeText(floorText);
     return findRenderedMatch((text) => text === targetNorm, 'button, [role="button"]');
   };
 
@@ -231,21 +458,9 @@
     const hud = document.getElementById('town-hud-layer');
     if (hud && isRenderedOnScreen(hud)) return true;
     if (findStationButton()) return true;
-    if (findFloor41Button()) return true;
+    if (findSelectedFloorButton()) return true;
     if (findTowerCandidate()) return true;
     return false;
-  };
-
-  const startSpaceHold = () => {
-    stopSpaceHold();
-    spaceRunning = true;
-    isSpaceDown = true;
-    emitDown(KEY_SPECS.SPACE, false);
-    spaceRepeatTimer = setInterval(() => {
-      if (spaceRunning && spaceEnabled && isSpaceDown) {
-        emitDown(KEY_SPECS.SPACE, true);
-      }
-    }, 60);
   };
 
   const stopSpaceHold = () => {
@@ -258,6 +473,18 @@
       emitUp(KEY_SPECS.SPACE);
       isSpaceDown = false;
     }
+  };
+
+  const startSpaceHold = () => {
+    stopSpaceHold();
+    spaceRunning = true;
+    isSpaceDown = true;
+    emitDown(KEY_SPECS.SPACE, false);
+    spaceRepeatTimer = setInterval(() => {
+      if (spaceRunning && spaceEnabled && isSpaceDown) {
+        emitDown(KEY_SPECS.SPACE, true);
+      }
+    }, spaceIntervalMs);
   };
 
   const clearWasdTimers = () => {
@@ -300,7 +527,7 @@
       if (wasdRunning && wasdEnabled && activeWasdKey === currentKey) {
         emitDown(KEY_SPECS[currentKey], true);
       }
-    }, 60);
+    }, KEY_REPEAT_MS);
 
     wasdStepTimer = setTimeout(() => {
       releaseActiveWasd();
@@ -392,7 +619,7 @@
   const triggerReplayClick = (el) => {
     if (!replayEnabled) return;
     const now = Date.now();
-    if (now - lastReplayClickAt < 1500) return;
+    if (now - lastReplayClickAt < REPLAY_CLICK_COOLDOWN_MS) return;
     lastReplayClickAt = now;
 
     const wasSpaceHolding = spaceRunning && isSpaceDown;
@@ -436,7 +663,7 @@
         return;
       }
       updateStatus();
-    }, 250);
+    }, 500);
 
     replayDelayTimer = setTimeout(() => {
       const btn = findReplayButton();
@@ -468,7 +695,12 @@
     document.querySelectorAll('div, section, aside, main').forEach((el) => {
       if (el.scrollHeight > el.clientHeight + 10) {
         const style = window.getComputedStyle(el);
-        if (style.overflowY === 'auto' || style.overflowY === 'scroll' || el.scrollTop > 0 || el.scrollHeight > el.clientHeight) {
+        if (
+          style.overflowY === 'auto' ||
+          style.overflowY === 'scroll' ||
+          el.scrollTop > 0 ||
+          el.scrollHeight > el.clientHeight
+        ) {
           tryScroll(el);
         }
       }
@@ -492,6 +724,14 @@
     return false;
   };
 
+  const clearHighestFloorDelay = () => {
+    if (highestFloorDelayTimer !== null) {
+      clearTimeout(highestFloorDelayTimer);
+      highestFloorDelayTimer = null;
+    }
+    highestFloorReadyAt = 0;
+  };
+
   const clearTownWaitTimer = () => {
     if (townWaitTimer !== null) {
       clearTimeout(townWaitTimer);
@@ -502,19 +742,47 @@
       townWaitCountdownInterval = null;
     }
     townReadyAt = 0;
+    clearHighestFloorDelay();
+  };
+
+  const clickFloorAndTower = (floorBtn, now = Date.now()) => {
+    if (!floorBtn) return false;
+    lastTownActionAt = now;
+    dispatchFullClick(floorBtn);
+    clickedFloorInTown = true;
+    clickTowerChallengeIfPresent();
+    return true;
   };
 
   const executeTownClickSteps = () => {
     const now = Date.now();
-    if (now - lastTownActionAt < 450) return;
+    if (now - lastTownActionAt < TOWN_CLICK_COOLDOWN_MS) return;
 
-    const floorBtn = findFloor41Button();
-    if (floorBtn) {
-      lastTownActionAt = now;
-      dispatchFullClick(floorBtn);
-      clickTowerChallengeIfPresent();
+    const floorBtn = findSelectedFloorButton();
+    if (floorBtn && !clickedFloorInTown) {
+      if (isHighestFloorMode()) {
+        if (highestFloorReadyAt > now) return;
+        if (highestFloorDelayTimer === null) {
+          highestFloorReadyAt = now + HIGHEST_FLOOR_DETECT_DELAY_MS;
+          highestFloorDelayTimer = setTimeout(() => {
+            highestFloorDelayTimer = null;
+            highestFloorReadyAt = 0;
+            const latestBtn = findHighestFloorButton();
+            if (townAutoPref && isInTown() && latestBtn) {
+              clickFloorAndTower(latestBtn, Date.now());
+            }
+            updateStatus();
+          }, HIGHEST_FLOOR_DETECT_DELAY_MS);
+          return;
+        }
+        return;
+      }
+
+      clickFloorAndTower(floorBtn, now);
       return;
     }
+
+    clearHighestFloorDelay();
 
     if (clickTowerChallengeIfPresent()) {
       lastTownActionAt = now;
@@ -524,6 +792,7 @@
     const stationBtn = findStationButton();
     if (stationBtn) {
       lastTownActionAt = now;
+      clickedFloorInTown = false;
       dispatchFullClick(stationBtn);
     }
   };
@@ -531,7 +800,7 @@
   const scheduleTownEntryDelay = () => {
     if (townReadyAt > Date.now() || townWaitTimer !== null) return;
 
-    townReadyAt = Date.now() + TOWN_ACTION_DELAY_MS;
+    townReadyAt = Date.now() + TOWN_ENTRY_DELAY_MS;
     updateStatus();
 
     townWaitCountdownInterval = setInterval(() => {
@@ -550,11 +819,24 @@
         executeTownClickSteps();
       }
       updateStatus();
-    }, TOWN_ACTION_DELAY_MS);
+    }, TOWN_ENTRY_DELAY_MS);
+  };
+
+  const ensureScanLoopSpeed = (inTown) => {
+    const desiredMs = inTown ? TOWN_SCAN_INTERVAL_MS : DUNGEON_SCAN_INTERVAL_MS;
+    if (mainLoopTimer !== null && currentScanIntervalMs === desiredMs) {
+      return;
+    }
+    if (mainLoopTimer !== null) {
+      clearInterval(mainLoopTimer);
+    }
+    currentScanIntervalMs = desiredMs;
+    mainLoopTimer = setInterval(runMainLoopTick, desiredMs);
   };
 
   const stepTownAutomation = () => {
     const inTown = isInTown();
+    ensureScanLoopSpeed(inTown);
 
     if (!inTown) {
       if (wasInTown && clickedTowerInTown && townAutoPref) {
@@ -562,6 +844,7 @@
         wasdEnabled = true;
       }
       wasInTown = false;
+      clickedFloorInTown = false;
       clickedTowerInTown = false;
       clearTownWaitTimer();
       syncKeyControlsWithTown(false);
@@ -578,6 +861,7 @@
 
     if (!wasInTown) {
       wasInTown = true;
+      clickedFloorInTown = false;
       clickedTowerInTown = false;
       scheduleTownEntryDelay();
       return;
@@ -590,7 +874,8 @@
     executeTownClickSteps();
   };
 
-  const mainLoopTimer = setInterval(() => {
+  const runMainLoopTick = () => {
+    updateSilverRateHud();
     stepTownAutomation();
 
     if (replayEnabled) {
@@ -605,7 +890,7 @@
       clearReplayPending();
       updateStatus();
     }
-  }, 500);
+  };
 
   const panel = document.createElement('div');
   panel.style.cssText = [
@@ -617,12 +902,13 @@
     'color: #f3f4f6',
     'border: 1px solid rgba(255, 255, 255, 0.16)',
     'border-radius: 10px',
-    'padding: 10px 12px',
+    'padding: 9px 10px',
     'font-family: system-ui, -apple-system, sans-serif',
-    'font-size: 13px',
+    'font-size: 12px',
     'box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35)',
     'user-select: none',
-    'min-width: 240px'
+    'min-width: 210px',
+    'max-width: 226px'
   ].join(';');
 
   const header = document.createElement('div');
@@ -630,28 +916,30 @@
     'display: flex',
     'align-items: center',
     'justify-content: space-between',
-    'gap: 8px',
-    'margin-bottom: 8px',
+    'gap: 6px',
+    'margin-bottom: 7px',
     'cursor: grab',
     'touch-action: none'
   ].join(';');
 
   const title = document.createElement('span');
-  title.textContent = '⠿ 自主掛機控制台';
-  title.style.fontWeight = '600';
+  title.textContent = '⠿ 目迷目迷目艮-輔助工具';
+  title.style.cssText = 'font-weight: 600; font-size: 13px;';
 
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;align-items:center;gap:2px;';
 
   const minimizeBtn = document.createElement('button');
-  minimizeBtn.textContent = '—';
+  minimizeBtn.textContent = '－';
   minimizeBtn.title = '收合/展開';
-  minimizeBtn.style.cssText = 'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:14px;line-height:1;padding:0 4px;';
+  minimizeBtn.style.cssText =
+    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:14px;line-height:1;padding:0 4px;';
 
   const closeBtn = document.createElement('button');
   closeBtn.textContent = '✕';
-  closeBtn.title = '停止所有掛機功能並移除';
-  closeBtn.style.cssText = 'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:13px;line-height:1;padding:0 4px;';
+  closeBtn.title = '停止所有功能、還原碼表並移除';
+  closeBtn.style.cssText =
+    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:13px;line-height:1;padding:0 4px;';
 
   controls.append(minimizeBtn, closeBtn);
   header.append(title, controls);
@@ -660,8 +948,16 @@
   let dragOffsetX = 0;
   let dragOffsetY = 0;
 
+  const isInteractiveControl = (target) =>
+    target === minimizeBtn ||
+    target === closeBtn ||
+    target === durationInput ||
+    target === spaceIntervalInput ||
+    target === floorSelect ||
+    target === speedSelect;
+
   const onPointerDown = (e) => {
-    if (e.target === minimizeBtn || e.target === closeBtn || e.target === durationInput) return;
+    if (isInteractiveControl(e.target)) return;
     isDragging = true;
     const rect = panel.getBoundingClientRect();
     panel.style.left = `${rect.left}px`;
@@ -697,52 +993,33 @@
   window.addEventListener('pointerup', onPointerUp);
 
   const body = document.createElement('div');
-  body.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
+  body.style.cssText = 'display:flex;flex-direction:column;gap:5px;';
 
   const btnStyle = [
     'width: 100%',
-    'padding: 7px 10px',
+    'padding: 6px 8px',
     'border: none',
     'border-radius: 6px',
     'font-weight: 600',
+    'font-size: 12px',
     'cursor: pointer',
     'text-align: center'
   ].join(';');
 
-  const townBtn = document.createElement('button');
-  townBtn.style.cssText = btnStyle;
-
-  const spaceBtn = document.createElement('button');
-  spaceBtn.style.cssText = btnStyle;
-
-  const wasdBtn = document.createElement('button');
-  wasdBtn.style.cssText = btnStyle;
-
-  const durationRow = document.createElement('div');
-  durationRow.style.cssText = [
+  const settingRowStyle = [
     'display: flex',
     'align-items: center',
     'justify-content: space-between',
     'gap: 6px',
     'background: rgba(31, 41, 55, 0.85)',
-    'padding: 6px 8px',
+    'padding: 5px 7px',
     'border-radius: 6px',
     'border: 1px solid rgba(255, 255, 255, 0.1)'
   ].join(';');
 
-  const durationLabel = document.createElement('label');
-  durationLabel.textContent = '單鍵持續 (ms)：';
-  durationLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; flex-shrink: 0;';
-
-  const durationInput = document.createElement('input');
-  durationInput.type = 'number';
-  durationInput.min = String(MIN_HOLD_MS);
-  durationInput.step = '50';
-  durationInput.value = String(stepHoldMs);
-  durationInput.title = '最低 500 毫秒';
-  durationInput.style.cssText = [
-    'width: 84px',
-    'padding: 4px 6px',
+  const numberInputStyle = [
+    'width: 72px',
+    'padding: 3px 5px',
     'border-radius: 4px',
     'border: 1px solid rgba(255, 255, 255, 0.22)',
     'background: #111827',
@@ -752,10 +1029,176 @@
     'user-select: text'
   ].join(';');
 
+  const selectStyle = [
+    'padding: 3px 5px',
+    'border-radius: 4px',
+    'border: 1px solid rgba(255, 255, 255, 0.22)',
+    'background: #111827',
+    'color: #f9fafb',
+    'font-size: 12px',
+    'cursor: pointer'
+  ].join(';');
+
+  // --- 碼表變速器區塊 ---
+  const speedToggleBtn = document.createElement('button');
+  speedToggleBtn.style.cssText = btnStyle;
+
+  const speedRow = document.createElement('div');
+  speedRow.style.cssText = settingRowStyle;
+
+  const speedLabel = document.createElement('label');
+  speedLabel.textContent = '碼表倍率：';
+  speedLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; flex-shrink: 0;';
+
+  const speedSelect = document.createElement('select');
+  speedSelect.style.cssText = selectStyle;
+  SPEED_OPTIONS.forEach((val) => {
+    const opt = document.createElement('option');
+    opt.value = String(val);
+    opt.textContent = `${val}x`;
+    if (val === speedMultiplier) opt.selected = true;
+    speedSelect.appendChild(opt);
+  });
+
+  speedRow.append(speedLabel, speedSelect);
+
+  const renderSpeedState = () => {
+    syncClocks();
+    lastRawTs = null;
+    if (speedEnabled) {
+      applySpeedHooks();
+      speedToggleBtn.textContent = `碼表變速：${speedMultiplier}x（開啟中）`;
+      speedToggleBtn.style.background = '#0ea5e9';
+      speedToggleBtn.style.color = '#ffffff';
+    } else {
+      restoreSpeedOriginals();
+      speedToggleBtn.textContent = '碼表變速：已關閉（1x）';
+      speedToggleBtn.style.background = '#374151';
+      speedToggleBtn.style.color = '#e5e7eb';
+    }
+  };
+
+  speedToggleBtn.addEventListener('click', () => {
+    speedEnabled = !speedEnabled;
+    renderSpeedState();
+  });
+
+  speedSelect.addEventListener('change', (e) => {
+    speedMultiplier = Number(e.target.value) || 1;
+    renderSpeedState();
+  });
+
+  // --- 進塔與層數區塊 ---
+  const townBtn = document.createElement('button');
+  townBtn.style.cssText = btnStyle;
+
+  const floorRow = document.createElement('div');
+  floorRow.style.cssText = settingRowStyle;
+
+  const floorLabel = document.createElement('label');
+  floorLabel.textContent = '起始層數：';
+  floorLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; flex-shrink: 0;';
+
+  const floorSelect = document.createElement('select');
+  floorSelect.style.cssText = selectStyle;
+
+  const highestOpt = document.createElement('option');
+  highestOpt.value = FLOOR_MODE_HIGHEST;
+  highestOpt.textContent = '當前最高層';
+  floorSelect.appendChild(highestOpt);
+
+  for (let f = FLOOR_MIN; f <= FLOOR_MAX; f += FLOOR_STEP) {
+    const opt = document.createElement('option');
+    opt.value = String(f);
+    opt.textContent = `第 ${f} 層起`;
+    if (f === DEFAULT_FLOOR) {
+      opt.selected = true;
+    }
+    floorSelect.appendChild(opt);
+  }
+
+  floorSelect.addEventListener('change', () => {
+    floorSelection = floorSelect.value || String(DEFAULT_FLOOR);
+    clickedFloorInTown = false;
+    clearHighestFloorDelay();
+    updateStatus();
+  });
+
+  floorRow.append(floorLabel, floorSelect);
+
+  // --- 空白鍵與方向鍵區塊 ---
+  const spaceBtn = document.createElement('button');
+  spaceBtn.style.cssText = btnStyle;
+
+  const spaceIntervalRow = document.createElement('div');
+  spaceIntervalRow.style.cssText = settingRowStyle;
+
+  const spaceIntervalLabel = document.createElement('label');
+  spaceIntervalLabel.textContent = '空白間隔 (ms)：';
+  spaceIntervalLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; flex-shrink: 0;';
+
+  const spaceIntervalInput = document.createElement('input');
+  spaceIntervalInput.type = 'number';
+  spaceIntervalInput.min = String(MIN_SPACE_INTERVAL_MS);
+  spaceIntervalInput.step = '50';
+  spaceIntervalInput.value = String(spaceIntervalMs);
+  spaceIntervalInput.title = '最低 100 毫秒，預設 500 毫秒';
+  spaceIntervalInput.style.cssText = numberInputStyle;
+
+  spaceIntervalRow.append(spaceIntervalLabel, spaceIntervalInput);
+
+  const applySpaceInterval = ({ restartIfRunning = false } = {}) => {
+    const validMs = sanitizeSpaceIntervalMs(spaceIntervalInput.value);
+    spaceIntervalMs = validMs;
+    spaceIntervalInput.value = String(validMs);
+    updateStatus();
+    if (restartIfRunning && spaceRunning && spaceEnabled) {
+      startSpaceHold();
+    }
+  };
+
+  spaceIntervalInput.addEventListener('input', () => {
+    const raw = Number(spaceIntervalInput.value);
+    if (Number.isFinite(raw) && raw >= MIN_SPACE_INTERVAL_MS) {
+      spaceIntervalMs = Math.round(raw);
+      updateStatus();
+    }
+  });
+
+  spaceIntervalInput.addEventListener('change', () => {
+    applySpaceInterval({ restartIfRunning: true });
+  });
+
+  spaceIntervalInput.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      applySpaceInterval({ restartIfRunning: true });
+      spaceIntervalInput.blur();
+    }
+  });
+
+  const wasdBtn = document.createElement('button');
+  wasdBtn.style.cssText = btnStyle;
+
+  const durationRow = document.createElement('div');
+  durationRow.style.cssText = settingRowStyle;
+
+  const durationLabel = document.createElement('label');
+  durationLabel.textContent = '單鍵持續 (ms)：';
+  durationLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; flex-shrink: 0;';
+
+  const durationInput = document.createElement('input');
+  durationInput.type = 'number';
+  durationInput.min = String(MIN_WASD_HOLD_MS);
+  durationInput.step = '50';
+  durationInput.value = String(stepHoldMs);
+  durationInput.title = '最低 500 毫秒';
+  durationInput.style.cssText = numberInputStyle;
+
   durationRow.append(durationLabel, durationInput);
 
   const applyDuration = ({ restartIfRunning = false } = {}) => {
-    const validMs = sanitizeHoldMs(durationInput.value);
+    const validMs = sanitizeWasdHoldMs(durationInput.value);
     stepHoldMs = validMs;
     durationInput.value = String(validMs);
     updateStatus();
@@ -766,7 +1209,7 @@
 
   durationInput.addEventListener('input', () => {
     const raw = Number(durationInput.value);
-    if (Number.isFinite(raw) && raw >= MIN_HOLD_MS) {
+    if (Number.isFinite(raw) && raw >= MIN_WASD_HOLD_MS) {
       stepHoldMs = Math.round(raw);
       updateStatus();
     }
@@ -784,41 +1227,45 @@
     }
   });
 
+  // --- 自動再戰與狀態 ---
   const replayBtn = document.createElement('button');
   replayBtn.style.cssText = btnStyle;
 
   const statusText = document.createElement('div');
-  statusText.style.cssText = 'font-size:12px;color:#d1d5db;line-height:1.45;margin-top:2px;white-space:pre-line;';
+  statusText.style.cssText =
+    'font-size:11px;color:#d1d5db;line-height:1.45;margin-top:2px;white-space:pre-line;';
 
   const updateStatus = () => {
     const inTown = isInTown();
-    let locText = '副本／非主城';
+    let locText = '副本（5s 節能）';
     if (inTown) {
       if (townAutoPref && townReadyAt > Date.now()) {
         const remainTownSec = Math.max(0.1, (townReadyAt - Date.now()) / 1000).toFixed(1);
-        locText = `主城（${remainTownSec}s 後進塔）`;
+        locText = `主城（${remainTownSec}s 進塔）`;
       } else {
-        locText = '主城';
+        locText = '主城（1s 掃描）';
       }
     }
 
-    const stepDisplay = wasdRunning && wasdEnabled
-      ? `${activeWasdKey || WASD_SEQUENCE[wasdIndex % WASD_SEQUENCE.length]} (${(wasdIndex % WASD_SEQUENCE.length) + 1}/${WASD_SEQUENCE.length})`
-      : wasdEnabled
-        ? '已禁用'
-        : '已關閉';
+    const stepDisplay =
+      wasdRunning && wasdEnabled
+        ? `${activeWasdKey || WASD_SEQUENCE[wasdIndex % WASD_SEQUENCE.length]} (${(wasdIndex % WASD_SEQUENCE.length) + 1}/${WASD_SEQUENCE.length})`
+        : wasdEnabled
+          ? '已禁用'
+          : '已關閉';
 
     let replayStateLine = `再戰目標：${REPLAY_TARGET_TEXT}`;
     if (replayEnabled && pendingReplayUntil > 0) {
       const remainSec = Math.max(0.1, (pendingReplayUntil - Date.now()) / 1000).toFixed(1);
-      replayStateLine = `結算存檔緩衝中：${remainSec}s 後點擊`;
+      replayStateLine = `結算緩衝：${remainSec}s`;
     }
 
     statusText.textContent =
-      `目前位置：${locText}\n` +
-      `方向序列（${stepHoldMs}ms/鍵）：${stepDisplay}\n` +
-      `${replayStateLine}\n` +
-      `已自動再戰：${clickCount} 次`;
+      `位置：${locText}\n` +
+      `層數：${getTargetFloorLabel()}\n` +
+      `空白：${spaceIntervalMs}ms｜\n` +
+      `方向：${stepDisplay} (${stepHoldMs}ms)\n` +
+      `${replayStateLine}｜再戰：${clickCount}次`;
   };
 
   const renderButtons = (inTown = isInTown()) => {
@@ -836,12 +1283,12 @@
     wasdBtn.disabled = inTown;
 
     if (inTown) {
-      spaceBtn.textContent = spaceEnabled ? '空白鍵卡鍵：已禁用（主城）' : '空白鍵卡鍵：已關閉（主城）';
+      spaceBtn.textContent = spaceEnabled ? '空白鍵：已禁用（主城）' : '空白鍵：已關閉（主城）';
       spaceBtn.style.background = '#1f2937';
       spaceBtn.style.color = '#6b7280';
       spaceBtn.style.cursor = 'not-allowed';
 
-      wasdBtn.textContent = wasdEnabled ? '方向序列循環：已禁用（主城）' : '方向序列循環：已關閉（主城）';
+      wasdBtn.textContent = wasdEnabled ? '方向鍵：已禁用（主城）' : '方向鍵：已關閉（主城）';
       wasdBtn.style.background = '#1f2937';
       wasdBtn.style.color = '#6b7280';
       wasdBtn.style.cursor = 'not-allowed';
@@ -886,6 +1333,7 @@
       clearTownWaitTimer();
     } else if (isInTown()) {
       wasInTown = true;
+      clickedFloorInTown = false;
       scheduleTownEntryDelay();
     }
     stepTownAutomation();
@@ -930,8 +1378,8 @@
   minimizeBtn.addEventListener('click', () => {
     collapsed = !collapsed;
     body.style.display = collapsed ? 'none' : 'flex';
-    header.style.marginBottom = collapsed ? '0' : '8px';
-    minimizeBtn.textContent = collapsed ? '+' : '—';
+    header.style.marginBottom = collapsed ? '0' : '7px';
+    minimizeBtn.textContent = collapsed ? '＋' : '－';
   });
 
   const cleanup = () => {
@@ -939,30 +1387,61 @@
     spaceEnabled = false;
     wasdEnabled = false;
     replayEnabled = false;
+    speedEnabled = false;
+    restoreSpeedOriginals();
     clearTownWaitTimer();
     clearReplayPending();
     stopSpaceHold();
     stopWasdLoop();
-    clearInterval(mainLoopTimer);
+    if (mainLoopTimer !== null) {
+      clearInterval(mainLoopTimer);
+      mainLoopTimer = null;
+    }
+    if (silverRateTimer !== null) {
+      clearInterval(silverRateTimer);
+      silverRateTimer = null;
+    }
+    if (window.__silverRateTimer) {
+      clearInterval(window.__silverRateTimer);
+      window.__silverRateTimer = null;
+    }
+    const rateEl = document.querySelector('#hud-silver-per-min');
+    if (rateEl) {
+      rateEl.remove();
+    }
     header.removeEventListener('pointerdown', onPointerDown);
     window.removeEventListener('pointermove', onPointerMove);
     window.removeEventListener('pointerup', onPointerUp);
     panel.remove();
     delete window.__survivorAutoBotUI;
+    delete window.__survivorSpeedUI;
   };
 
   closeBtn.addEventListener('click', cleanup);
 
-  body.append(townBtn, spaceBtn, wasdBtn, durationRow, replayBtn, statusText);
+  body.append(
+    speedToggleBtn,
+    speedRow,
+    townBtn,
+    floorRow,
+    spaceBtn,
+    spaceIntervalRow,
+    wasdBtn,
+    durationRow,
+    replayBtn,
+    statusText
+  );
   panel.append(header, body);
   document.documentElement.appendChild(panel);
 
+  renderSpeedState();
+  updateSilverRateHud();
   stepTownAutomation();
   syncKeyControlsWithTown(isInTown());
 
-  window.__survivorAutoBotUI = {
-    remove: cleanup
-  };
+  const controllerRef = { remove: cleanup };
+  window.__survivorAutoBotUI = controllerRef;
+  window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入自主掛機控制台（需同層存在「返回揚州主城」按鈕才會觸發再戰）');
+  console.log('已載入整合版自主掛機、碼表變速與每分鐘銀兩統計控制台');
 })();

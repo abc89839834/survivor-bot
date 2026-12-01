@@ -198,9 +198,14 @@
   let silverRateTimer = origInterval(updateSilverRateHud, 500);
   window.__silverRateTimer = silverRateTimer;
 
-  // --- 直接開啟 Eruda 控制台（無多層按鈕） ---
+  // --- Eruda 控制台整合（隱藏原生齒輪浮窗，由面板按鈕直接切換顯示/隱藏） ---
+  let erudaVisible = false;
+  let erudaLoading = false;
+  let erudaTargetWin = null;
+  let erudaTargetDoc = null;
+
   const getTargetContext = () => {
-    const win =
+    let win =
       window.__xjHost?.contentWindow ||
       document.querySelector('iframe')?.contentWindow ||
       window;
@@ -216,34 +221,86 @@
     return { win, doc };
   };
 
-  const openErudaDirect = async (btnEl) => {
+  const hideErudaEntryButton = (win, doc) => {
+    try {
+      const entryBtn = win.eruda?._entryBtn;
+      if (entryBtn && typeof entryBtn.hide === 'function') {
+        entryBtn.hide();
+      }
+      const entryDom =
+        doc?.querySelector('.eruda-entry-btn') ||
+        document.querySelector('.eruda-entry-btn');
+      if (entryDom) {
+        entryDom.style.setProperty('display', 'none', 'important');
+      }
+    } catch (_) {}
+  };
+
+  const setErudaVisibility = (show) => {
     const { win, doc } = getTargetContext();
-    if (win.eruda) {
+    erudaTargetWin = win;
+    erudaTargetDoc = doc;
+    if (!win.eruda) return;
+
+    hideErudaEntryButton(win, doc);
+    if (show) {
       win.eruda.show();
+      erudaVisible = true;
+    } else {
+      win.eruda.hide();
+      erudaVisible = false;
+    }
+    renderErudaButton();
+  };
+
+  const toggleErudaConsole = async () => {
+    if (erudaLoading) return;
+    const { win, doc } = getTargetContext();
+    erudaTargetWin = win;
+    erudaTargetDoc = doc;
+
+    if (!win.eruda) {
+      erudaLoading = true;
+      renderErudaButton();
+      try {
+        await new Promise((resolve, reject) => {
+          const script = doc.createElement('script');
+          script.src = 'https://cdn.jsdelivr.net/npm/eruda';
+          script.onload = resolve;
+          script.onerror = () => reject(new Error('Eruda 載入失敗'));
+          (doc.head || doc.documentElement).appendChild(script);
+        });
+        win.eruda?.init();
+        hideErudaEntryButton(win, doc);
+        setErudaVisibility(true);
+      } catch (err) {
+        console.error(err);
+      } finally {
+        erudaLoading = false;
+        renderErudaButton();
+      }
       return;
     }
 
-    const prevText = btnEl.textContent;
-    btnEl.disabled = true;
-    btnEl.textContent = 'Eruda 載入中...';
+    setErudaVisibility(!erudaVisible);
+  };
 
+  const destroyErudaConsole = () => {
     try {
-      await new Promise((resolve, reject) => {
-        const script = doc.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/eruda';
-        script.onload = resolve;
-        script.onerror = () => reject(new Error('Eruda 載入失敗'));
-        (doc.head || doc.documentElement).appendChild(script);
-      });
-      win.eruda?.init();
-      win.eruda?.show();
-      btnEl.textContent = 'Eruda 控制台（已開啟）';
-    } catch (err) {
-      console.error(err);
-      btnEl.textContent = prevText;
-    } finally {
-      btnEl.disabled = false;
-    }
+      const win = erudaTargetWin || getTargetContext().win;
+      if (win?.eruda && typeof win.eruda.destroy === 'function') {
+        win.eruda.destroy();
+      }
+      const rootEl =
+        erudaTargetDoc?.querySelector('#eruda') ||
+        document.querySelector('#eruda');
+      if (rootEl) {
+        rootEl.remove();
+      }
+    } catch (_) {}
+    erudaVisible = false;
+    erudaTargetWin = null;
+    erudaTargetDoc = null;
   };
 
   // --- 掛機機器人狀態 ---
@@ -1281,10 +1338,26 @@
   replayBtn.style.cssText = btnStyle;
 
   const erudaBtn = document.createElement('button');
-  erudaBtn.textContent = 'Eruda 除錯台';
-  erudaBtn.title = '直接載入並開啟 Eruda 控制台';
-  erudaBtn.style.cssText = `${btnStyle}background:#4b5563;color:#f9fafb;`;
-  erudaBtn.addEventListener('click', () => openErudaDirect(erudaBtn));
+  erudaBtn.style.cssText = btnStyle;
+
+  const renderErudaButton = () => {
+    erudaBtn.disabled = erudaLoading;
+    if (erudaLoading) {
+      erudaBtn.textContent = 'Eruda：載入中...';
+      erudaBtn.style.background = '#374151';
+      erudaBtn.style.color = '#e5e7eb';
+    } else if (erudaVisible) {
+      erudaBtn.textContent = 'Eruda：顯示中（再按隱藏）';
+      erudaBtn.style.background = '#0d9488';
+      erudaBtn.style.color = '#ffffff';
+    } else {
+      erudaBtn.textContent = 'Eruda：已隱藏（點擊顯示）';
+      erudaBtn.style.background = '#4b5563';
+      erudaBtn.style.color = '#f9fafb';
+    }
+  };
+
+  erudaBtn.addEventListener('click', toggleErudaConsole);
 
   const statusText = document.createElement('div');
   statusText.style.cssText =
@@ -1380,6 +1453,8 @@
       replayBtn.style.background = '#374151';
       replayBtn.style.color = '#e5e7eb';
     }
+
+    renderErudaButton();
   };
 
   townBtn.addEventListener('click', () => {
@@ -1448,6 +1523,7 @@
     clearReplayPending();
     stopSpaceHold();
     stopWasdLoop();
+    destroyErudaConsole();
     if (mainLoopTimer !== null) {
       clearInterval(mainLoopTimer);
       mainLoopTimer = null;

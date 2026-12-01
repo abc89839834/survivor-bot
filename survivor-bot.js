@@ -23,21 +23,30 @@
   const DEFAULT_FLOOR = 41;
   const HIGHEST_FLOOR_DETECT_DELAY_MS = 2000;
 
-  const WASD_SEQUENCE = ['W', 'A', 'S', 'D', 'W', 'S', 'A', 'W', 'D', 'S'];
-  const MIN_WASD_HOLD_MS = 500;
-  const DEFAULT_WASD_HOLD_MS = 1000;
+  // 對應原本 W, A, S, D, W, S, A, W, D, S 的上下左右序列
+  const ARROW_SEQUENCE = ['UP', 'LEFT', 'DOWN', 'RIGHT', 'UP', 'DOWN', 'LEFT', 'UP', 'RIGHT', 'DOWN'];
+  const ARROW_SYMBOLS = {
+    UP: '↑',
+    LEFT: '←',
+    DOWN: '↓',
+    RIGHT: '→'
+  };
+
+  const MIN_ARROW_HOLD_MS = 500;
+  const DEFAULT_ARROW_HOLD_MS = 1000;
 
   const MIN_SPACE_INTERVAL_MS = 100;
   const DEFAULT_SPACE_INTERVAL_MS = 500;
   const KEY_REPEAT_MS = 120;
 
-  // 主城（快節奏 1000ms）與副本（低耗電 5000ms）
+  // 低耗電排程：主城 1000ms、副本與結算偵測皆為 10000ms、結算點擊緩衝 2000ms
   const TOWN_SCAN_INTERVAL_MS = 1000;
-  const DUNGEON_SCAN_INTERVAL_MS = 5000;
+  const DUNGEON_SCAN_INTERVAL_MS = 10000;
+  const RESULT_CHECK_INTERVAL_MS = 10000;
+  const RESULT_CLICK_DELAY_MS = 2000;
+  const RETURN_TOWN_COOLDOWN_MS = 5000;
   const TOWN_CLICK_COOLDOWN_MS = 1000;
   const TOWN_ENTRY_DELAY_MS = 1000;
-  const REPLAY_CLICK_COOLDOWN_MS = 5000;
-  const REPLAY_DELAY_MS = 5000;
 
   const SPEED_OPTIONS = [
     ...Array.from({ length: 11 }, (_, i) => Number((1 + i * 0.1).toFixed(2))),
@@ -48,10 +57,10 @@
   ];
 
   const KEY_SPECS = {
-    W: { key: 'w', code: 'KeyW', keyCode: 87, which: 87 },
-    A: { key: 'a', code: 'KeyA', keyCode: 65, which: 65 },
-    S: { key: 's', code: 'KeyS', keyCode: 83, which: 83 },
-    D: { key: 'd', code: 'KeyD', keyCode: 68, which: 68 },
+    UP: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38, which: 38 },
+    LEFT: { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37, which: 37 },
+    DOWN: { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40 },
+    RIGHT: { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39 },
     SPACE: { key: ' ', code: 'Space', keyCode: 32, which: 32 }
   };
 
@@ -140,7 +149,7 @@
     window.setInterval = origInterval;
   };
 
-  // --- 每分鐘銀兩計算模組 ---
+  // --- 每分鐘銀兩計算模組（低頻每 1000ms 更新，兼顧流暢與低效能） ---
   const parseHudSeconds = () => {
     const el = document.querySelector('#hud-timer');
     if (!el) return null;
@@ -192,10 +201,13 @@
         silverEl.parentNode.insertBefore(rateEl, silverEl.nextSibling);
       }
     }
-    rateEl.textContent = getSilverRateText();
+    const nextText = getSilverRateText();
+    if (rateEl.textContent !== nextText) {
+      rateEl.textContent = nextText;
+    }
   };
 
-  let silverRateTimer = origInterval(updateSilverRateHud, 500);
+  let silverRateTimer = origInterval(updateSilverRateHud, 1000);
   window.__silverRateTimer = silverRateTimer;
 
   // --- Eruda 控制台整合（隱藏原生齒輪浮窗，由面板按鈕直接切換顯示/隱藏） ---
@@ -303,35 +315,38 @@
     erudaTargetDoc = null;
   };
 
-  // --- 掛機機器人狀態 ---
+  // --- 掛機機器人狀態（空白鍵與方向鍵預設為未啟用） ---
   let townAutoPref = false;
-  let spaceEnabled = true;
-  let wasdEnabled = true;
-  let replayEnabled = true;
+  let spaceEnabled = false;
+  let arrowEnabled = false;
+  let autoReturnTownEnabled = true;
+
+  // 結算前開關快照（僅在結算觸發時記錄，回副本後恢復）
+  let preSettlementKeySnapshot = null;
 
   let floorSelection = String(DEFAULT_FLOOR);
-  let stepHoldMs = DEFAULT_WASD_HOLD_MS;
+  let stepHoldMs = DEFAULT_ARROW_HOLD_MS;
   let spaceIntervalMs = DEFAULT_SPACE_INTERVAL_MS;
 
   let spaceRunning = false;
-  let wasdRunning = false;
+  let arrowRunning = false;
 
   let spaceRepeatTimer = null;
   let isSpaceDown = false;
 
-  let wasdRepeatTimer = null;
-  let wasdStepTimer = null;
-  let wasdIndex = 0;
-  let activeWasdKey = null;
+  let arrowRepeatTimer = null;
+  let arrowStepTimer = null;
+  let arrowIndex = 0;
+  let activeArrowKey = null;
 
-  let replayDelayTimer = null;
-  let replayCountdownInterval = null;
-  let pendingReplayUntil = 0;
-  let clickCount = 0;
-  let lastReplayClickAt = 0;
+  // 結算偵測與點擊狀態（10s 偵測、2s 緩衝、5s 防連點冷卻）
+  let lastResultCheckAt = 0;
+  let resultDelayTimer = null;
+  let pendingResultUntil = 0;
+  let returnTownCount = 0;
+  let lastReturnTownClickAt = 0;
 
   let townWaitTimer = null;
-  let townWaitCountdownInterval = null;
   let townReadyAt = 0;
   let highestFloorDelayTimer = null;
   let highestFloorReadyAt = 0;
@@ -348,10 +363,10 @@
       .replace(/[★•◆\s\n\r]+/g, '')
       .trim();
 
-  const sanitizeWasdHoldMs = (val) => {
+  const sanitizeArrowHoldMs = (val) => {
     const num = Number(val);
-    if (!Number.isFinite(num)) return MIN_WASD_HOLD_MS;
-    return Math.max(MIN_WASD_HOLD_MS, Math.round(num));
+    if (!Number.isFinite(num)) return MIN_ARROW_HOLD_MS;
+    return Math.max(MIN_ARROW_HOLD_MS, Math.round(num));
   };
 
   const sanitizeSpaceIntervalMs = (val) => {
@@ -592,192 +607,197 @@
     }, spaceIntervalMs);
   };
 
-  const clearWasdTimers = () => {
-    if (wasdRepeatTimer !== null) {
-      clearInterval(wasdRepeatTimer);
-      wasdRepeatTimer = null;
+  const clearArrowTimers = () => {
+    if (arrowRepeatTimer !== null) {
+      clearInterval(arrowRepeatTimer);
+      arrowRepeatTimer = null;
     }
-    if (wasdStepTimer !== null) {
-      clearTimeout(wasdStepTimer);
-      wasdStepTimer = null;
-    }
-  };
-
-  const releaseActiveWasd = () => {
-    if (wasdRepeatTimer !== null) {
-      clearInterval(wasdRepeatTimer);
-      wasdRepeatTimer = null;
-    }
-    if (activeWasdKey) {
-      emitUp(KEY_SPECS[activeWasdKey]);
-      activeWasdKey = null;
+    if (arrowStepTimer !== null) {
+      clearTimeout(arrowStepTimer);
+      arrowStepTimer = null;
     }
   };
 
-  const runWasdStep = () => {
-    clearWasdTimers();
-    releaseActiveWasd();
+  const releaseActiveArrow = () => {
+    if (arrowRepeatTimer !== null) {
+      clearInterval(arrowRepeatTimer);
+      arrowRepeatTimer = null;
+    }
+    if (activeArrowKey) {
+      emitUp(KEY_SPECS[activeArrowKey]);
+      activeArrowKey = null;
+    }
+  };
 
-    if (!wasdRunning || !wasdEnabled) {
+  const runArrowStep = () => {
+    clearArrowTimers();
+    releaseActiveArrow();
+
+    if (!arrowRunning || !arrowEnabled) {
       updateStatus();
       return;
     }
 
-    const currentKey = WASD_SEQUENCE[wasdIndex % WASD_SEQUENCE.length];
-    activeWasdKey = currentKey;
+    const currentKey = ARROW_SEQUENCE[arrowIndex % ARROW_SEQUENCE.length];
+    activeArrowKey = currentKey;
     emitDown(KEY_SPECS[currentKey], false);
     updateStatus();
 
-    wasdRepeatTimer = setInterval(() => {
-      if (wasdRunning && wasdEnabled && activeWasdKey === currentKey) {
+    arrowRepeatTimer = setInterval(() => {
+      if (arrowRunning && arrowEnabled && activeArrowKey === currentKey) {
         emitDown(KEY_SPECS[currentKey], true);
       }
     }, KEY_REPEAT_MS);
 
-    wasdStepTimer = setTimeout(() => {
-      releaseActiveWasd();
-      wasdIndex = (wasdIndex + 1) % WASD_SEQUENCE.length;
-      if (wasdRunning && wasdEnabled) {
-        runWasdStep();
+    arrowStepTimer = setTimeout(() => {
+      releaseActiveArrow();
+      arrowIndex = (arrowIndex + 1) % ARROW_SEQUENCE.length;
+      if (arrowRunning && arrowEnabled) {
+        runArrowStep();
       } else {
         updateStatus();
       }
     }, stepHoldMs);
   };
 
-  const startWasdLoop = () => {
-    wasdRunning = true;
-    runWasdStep();
+  const startArrowLoop = () => {
+    arrowRunning = true;
+    runArrowStep();
   };
 
-  const stopWasdLoop = () => {
-    wasdRunning = false;
-    clearWasdTimers();
-    releaseActiveWasd();
+  const stopArrowLoop = () => {
+    arrowRunning = false;
+    clearArrowTimers();
+    releaseActiveArrow();
     updateStatus();
   };
 
-  const syncKeyControlsWithTown = (inTown) => {
-    if (inTown) {
+  const syncKeyOutputs = (inTown) => {
+    if (inTown || !spaceEnabled) {
       if (spaceRunning) stopSpaceHold();
-      if (wasdRunning) stopWasdLoop();
-    } else {
-      if (spaceEnabled && !spaceRunning) {
-        startSpaceHold();
-      } else if (!spaceEnabled && spaceRunning) {
-        stopSpaceHold();
-      }
-
-      if (wasdEnabled && !wasdRunning) {
-        startWasdLoop();
-      } else if (!wasdEnabled && wasdRunning) {
-        stopWasdLoop();
-      }
+    } else if (!spaceRunning) {
+      startSpaceHold();
     }
+
+    if (inTown || !arrowEnabled) {
+      if (arrowRunning) stopArrowLoop();
+    } else if (!arrowRunning) {
+      startArrowLoop();
+    }
+
     renderButtons(inTown);
     updateStatus();
   };
 
-  const clearReplayPending = () => {
-    if (replayDelayTimer !== null) {
-      clearTimeout(replayDelayTimer);
-      replayDelayTimer = null;
+  const clearResultPending = () => {
+    if (resultDelayTimer !== null) {
+      clearTimeout(resultDelayTimer);
+      resultDelayTimer = null;
     }
-    if (replayCountdownInterval !== null) {
-      clearInterval(replayCountdownInterval);
-      replayCountdownInterval = null;
-    }
-    pendingReplayUntil = 0;
+    pendingResultUntil = 0;
   };
 
-  const hasSiblingReturnTownButton = (replayBtn, returnTownNorm) => {
-    const parent = replayBtn.parentElement;
-    if (!parent) return false;
-
-    const siblings = Array.from(parent.querySelectorAll('button, [role="button"]'));
-    return siblings.some((el) => {
-      if (el === replayBtn) return false;
-      if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
-      const text = normalizeText(el.innerText || el.textContent || '');
-      return text.includes(returnTownNorm) && isActuallyInteractable(el);
-    });
-  };
-
-  const findReplayButton = () => {
-    const targetNorm = normalizeText(REPLAY_TARGET_TEXT);
+  // 務必「返回揚州主城」與「再戰」兩個按鈕同時出現且可互動，才算結算畫面
+  const findSettlementButtons = () => {
+    const replayNorm = normalizeText(REPLAY_TARGET_TEXT);
     const returnTownNorm = normalizeText(RETURN_TOWN_TEXT);
     const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
+
+    let replayBtn = null;
+    let returnTownBtn = null;
 
     for (let i = buttons.length - 1; i >= 0; i--) {
       const btn = buttons[i];
       if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') continue;
+      if (!isActuallyInteractable(btn)) continue;
+
       const text = normalizeText(btn.innerText || btn.textContent || '');
-      if (text.includes(targetNorm) && isActuallyInteractable(btn)) {
-        if (hasSiblingReturnTownButton(btn, returnTownNorm)) {
-          return btn;
-        }
+      if (!returnTownBtn && text.includes(returnTownNorm)) {
+        returnTownBtn = btn;
       }
+      if (!replayBtn && text.includes(replayNorm)) {
+        replayBtn = btn;
+      }
+      if (replayBtn && returnTownBtn) break;
+    }
+
+    if (replayBtn && returnTownBtn) {
+      return { replayBtn, returnTownBtn };
     }
     return null;
   };
 
-  const triggerReplayClick = (el) => {
-    if (!replayEnabled) return;
-    const now = Date.now();
-    if (now - lastReplayClickAt < REPLAY_CLICK_COOLDOWN_MS) return;
-    lastReplayClickAt = now;
-
-    const wasSpaceHolding = spaceRunning && isSpaceDown;
-    if (wasSpaceHolding) {
-      emitUp(KEY_SPECS.SPACE);
+  // 結算畫面處理：快照並關閉空白/方向鍵、停止輸出、緩衝 2s 後點返回揚州主城
+  const handleSettlementDetected = (returnTownBtn) => {
+    if (preSettlementKeySnapshot === null) {
+      preSettlementKeySnapshot = {
+        spaceEnabled,
+        arrowEnabled
+      };
     }
 
-    dispatchFullClick(el);
-    clickCount += 1;
+    spaceEnabled = false;
+    arrowEnabled = false;
+    if (spaceRunning) stopSpaceHold();
+    if (arrowRunning) stopArrowLoop();
+    renderButtons(isInTown());
+
+    const now = Date.now();
+    if (now - lastReturnTownClickAt < RETURN_TOWN_COOLDOWN_MS) {
+      updateStatus();
+      return;
+    }
+
+    if (pendingResultUntil > now || resultDelayTimer !== null) {
+      updateStatus();
+      return;
+    }
+
+    pendingResultUntil = now + RESULT_CLICK_DELAY_MS;
     updateStatus();
 
-    setTimeout(() => {
-      const canvas = document.querySelector('canvas');
-      if (canvas) {
-        try {
-          canvas.focus?.();
-        } catch (_) {}
+    resultDelayTimer = setTimeout(() => {
+      resultDelayTimer = null;
+      pendingResultUntil = 0;
+
+      const clickNow = Date.now();
+      if (clickNow - lastReturnTownClickAt < RETURN_TOWN_COOLDOWN_MS) {
+        updateStatus();
+        return;
       }
-      if (wasSpaceHolding && spaceRunning && spaceEnabled) {
-        emitDown(KEY_SPECS.SPACE, false);
+
+      const pair = findSettlementButtons();
+      const targetBtn = pair?.returnTownBtn || (returnTownBtn && isActuallyInteractable(returnTownBtn) ? returnTownBtn : null);
+
+      if (autoReturnTownEnabled && targetBtn) {
+        lastReturnTownClickAt = clickNow;
+        dispatchFullClick(targetBtn);
+        returnTownCount += 1;
       }
-    }, 100);
+      updateStatus();
+    }, RESULT_CLICK_DELAY_MS);
   };
 
-  const scheduleDelayedReplay = () => {
-    if (!replayEnabled) return;
-    if (pendingReplayUntil > Date.now() || replayDelayTimer !== null) return;
+  const restoreKeysAfterSettlementIfNeeded = () => {
+    if (preSettlementKeySnapshot === null) return;
+    spaceEnabled = Boolean(preSettlementKeySnapshot.spaceEnabled);
+    arrowEnabled = Boolean(preSettlementKeySnapshot.arrowEnabled);
+    preSettlementKeySnapshot = null;
+  };
 
-    pendingReplayUntil = Date.now() + REPLAY_DELAY_MS;
-    updateStatus();
+  const checkSettlementScreen = (now = Date.now()) => {
+    if (now - lastResultCheckAt < RESULT_CHECK_INTERVAL_MS) {
+      return;
+    }
+    lastResultCheckAt = now;
 
-    replayCountdownInterval = setInterval(() => {
-      if (!replayEnabled || pendingReplayUntil <= 0) {
-        clearReplayPending();
-        updateStatus();
-        return;
-      }
-      if (!findReplayButton()) {
-        clearReplayPending();
-        updateStatus();
-        return;
-      }
+    const pair = findSettlementButtons();
+    if (pair) {
+      handleSettlementDetected(pair.returnTownBtn);
+    } else if (pendingResultUntil > 0 && now >= pendingResultUntil) {
+      clearResultPending();
       updateStatus();
-    }, 500);
-
-    replayDelayTimer = setTimeout(() => {
-      const btn = findReplayButton();
-      clearReplayPending();
-      if (replayEnabled && btn) {
-        triggerReplayClick(btn);
-      }
-      updateStatus();
-    }, REPLAY_DELAY_MS);
+    }
   };
 
   const scrollTowerContainersDown = (towerBtn) => {
@@ -842,10 +862,6 @@
       clearTimeout(townWaitTimer);
       townWaitTimer = null;
     }
-    if (townWaitCountdownInterval !== null) {
-      clearInterval(townWaitCountdownInterval);
-      townWaitCountdownInterval = null;
-    }
     townReadyAt = 0;
     clearHighestFloorDelay();
   };
@@ -908,17 +924,9 @@
     townReadyAt = Date.now() + TOWN_ENTRY_DELAY_MS;
     updateStatus();
 
-    townWaitCountdownInterval = setInterval(() => {
-      if (!townAutoPref || !isInTown() || townReadyAt <= 0) {
-        clearTownWaitTimer();
-        updateStatus();
-        return;
-      }
-      updateStatus();
-    }, 200);
-
     townWaitTimer = setTimeout(() => {
-      clearTownWaitTimer();
+      townWaitTimer = null;
+      townReadyAt = 0;
       if (townAutoPref && isInTown()) {
         lastTownActionAt = 0;
         executeTownClickSteps();
@@ -944,19 +952,20 @@
     ensureScanLoopSpeed(inTown);
 
     if (!inTown) {
-      if (wasInTown && clickedTowerInTown && townAutoPref) {
-        spaceEnabled = true;
-        wasdEnabled = true;
+      // 回到副本：若先前因結算快照暫存過開關狀態，則恢復結算前設定；否則維持預設未啟用
+      if (wasInTown) {
+        restoreKeysAfterSettlementIfNeeded();
       }
       wasInTown = false;
       clickedFloorInTown = false;
       clickedTowerInTown = false;
       clearTownWaitTimer();
-      syncKeyControlsWithTown(false);
+      syncKeyOutputs(false);
       return;
     }
 
-    syncKeyControlsWithTown(true);
+    clearResultPending();
+    syncKeyOutputs(true);
 
     if (!townAutoPref) {
       clearTownWaitTimer();
@@ -983,17 +992,8 @@
     updateSilverRateHud();
     stepTownAutomation();
 
-    if (replayEnabled) {
-      const btn = findReplayButton();
-      if (btn) {
-        scheduleDelayedReplay();
-      } else if (pendingReplayUntil > 0) {
-        clearReplayPending();
-        updateStatus();
-      }
-    } else if (pendingReplayUntil > 0) {
-      clearReplayPending();
-      updateStatus();
+    if (!isInTown()) {
+      checkSettlementScreen(Date.now());
     }
   };
 
@@ -1283,8 +1283,8 @@
     }
   });
 
-  const wasdBtn = document.createElement('button');
-  wasdBtn.style.cssText = btnStyle;
+  const arrowBtn = document.createElement('button');
+  arrowBtn.style.cssText = btnStyle;
 
   const durationRow = document.createElement('div');
   durationRow.style.cssText = settingRowStyle;
@@ -1295,7 +1295,7 @@
 
   const durationInput = document.createElement('input');
   durationInput.type = 'number';
-  durationInput.min = String(MIN_WASD_HOLD_MS);
+  durationInput.min = String(MIN_ARROW_HOLD_MS);
   durationInput.step = '50';
   durationInput.value = String(stepHoldMs);
   durationInput.title = '最低 500 毫秒';
@@ -1304,18 +1304,18 @@
   durationRow.append(durationLabel, durationInput);
 
   const applyDuration = ({ restartIfRunning = false } = {}) => {
-    const validMs = sanitizeWasdHoldMs(durationInput.value);
+    const validMs = sanitizeArrowHoldMs(durationInput.value);
     stepHoldMs = validMs;
     durationInput.value = String(validMs);
     updateStatus();
-    if (restartIfRunning && wasdRunning && wasdEnabled) {
-      startWasdLoop();
+    if (restartIfRunning && arrowRunning && arrowEnabled) {
+      startArrowLoop();
     }
   };
 
   durationInput.addEventListener('input', () => {
     const raw = Number(durationInput.value);
-    if (Number.isFinite(raw) && raw >= MIN_WASD_HOLD_MS) {
+    if (Number.isFinite(raw) && raw >= MIN_ARROW_HOLD_MS) {
       stepHoldMs = Math.round(raw);
       updateStatus();
     }
@@ -1333,9 +1333,9 @@
     }
   });
 
-  // --- 自動再戰、Eruda 除錯台與狀態 ---
-  const replayBtn = document.createElement('button');
-  replayBtn.style.cssText = btnStyle;
+  // --- 結算自動回城、Eruda 除錯台與狀態 ---
+  const returnTownBtn = document.createElement('button');
+  returnTownBtn.style.cssText = btnStyle;
 
   const erudaBtn = document.createElement('button');
   erudaBtn.style.cssText = btnStyle;
@@ -1365,7 +1365,7 @@
 
   const updateStatus = () => {
     const inTown = isInTown();
-    let locText = '副本（5s 節能）';
+    let locText = '副本（10s 節能）';
     if (inTown) {
       if (townAutoPref && townReadyAt > Date.now()) {
         const remainTownSec = Math.max(0.1, (townReadyAt - Date.now()) / 1000).toFixed(1);
@@ -1375,25 +1375,28 @@
       }
     }
 
-    const stepDisplay =
-      wasdRunning && wasdEnabled
-        ? `${activeWasdKey || WASD_SEQUENCE[wasdIndex % WASD_SEQUENCE.length]} (${(wasdIndex % WASD_SEQUENCE.length) + 1}/${WASD_SEQUENCE.length})`
-        : wasdEnabled
+    const seqIdx = arrowIndex % ARROW_SEQUENCE.length;
+    const currentArrowCode = activeArrowKey || ARROW_SEQUENCE[seqIdx];
+    const currentArrowSymbol = ARROW_SYMBOLS[currentArrowCode] || currentArrowCode;
+    const arrowDisplay =
+      arrowRunning && arrowEnabled
+        ? `${currentArrowSymbol} (${seqIdx + 1}/${ARROW_SEQUENCE.length})`
+        : arrowEnabled
           ? '已禁用'
           : '已關閉';
 
-    let replayStateLine = `再戰目標：${REPLAY_TARGET_TEXT}`;
-    if (replayEnabled && pendingReplayUntil > 0) {
-      const remainSec = Math.max(0.1, (pendingReplayUntil - Date.now()) / 1000).toFixed(1);
-      replayStateLine = `結算緩衝：${remainSec}s`;
+    let settlementLine = `結算：10s偵測／${RETURN_TOWN_TEXT}`;
+    if (autoReturnTownEnabled && pendingResultUntil > 0) {
+      const remainSec = Math.max(0.1, (pendingResultUntil - Date.now()) / 1000).toFixed(1);
+      settlementLine = `結算緩衝：${remainSec}s → 回城`;
     }
 
     statusText.textContent =
       `位置：${locText}\n` +
       `層數：${getTargetFloorLabel()}\n` +
       `空白：${spaceIntervalMs}ms｜\n` +
-      `方向：${stepDisplay} (${stepHoldMs}ms)\n` +
-      `${replayStateLine}｜再戰：${clickCount}次`;
+      `方向：${arrowDisplay} (${stepHoldMs}ms)\n` +
+      `${settlementLine}｜回城：${returnTownCount}次`;
   };
 
   const renderButtons = (inTown = isInTown()) => {
@@ -1408,7 +1411,7 @@
     }
 
     spaceBtn.disabled = inTown;
-    wasdBtn.disabled = inTown;
+    arrowBtn.disabled = inTown;
 
     if (inTown) {
       spaceBtn.textContent = spaceEnabled ? '空白鍵：已禁用（主城）' : '空白鍵：已關閉（主城）';
@@ -1416,10 +1419,10 @@
       spaceBtn.style.color = '#6b7280';
       spaceBtn.style.cursor = 'not-allowed';
 
-      wasdBtn.textContent = wasdEnabled ? '方向鍵：已禁用（主城）' : '方向鍵：已關閉（主城）';
-      wasdBtn.style.background = '#1f2937';
-      wasdBtn.style.color = '#6b7280';
-      wasdBtn.style.cursor = 'not-allowed';
+      arrowBtn.textContent = arrowEnabled ? '方向鍵：已禁用（主城）' : '方向鍵：已關閉（主城）';
+      arrowBtn.style.background = '#1f2937';
+      arrowBtn.style.color = '#6b7280';
+      arrowBtn.style.cursor = 'not-allowed';
     } else {
       spaceBtn.style.cursor = 'pointer';
       if (spaceEnabled) {
@@ -1432,26 +1435,26 @@
         spaceBtn.style.color = '#e5e7eb';
       }
 
-      wasdBtn.style.cursor = 'pointer';
-      if (wasdEnabled) {
-        wasdBtn.textContent = '方向序列循環：開啟中';
-        wasdBtn.style.background = '#d97706';
-        wasdBtn.style.color = '#ffffff';
+      arrowBtn.style.cursor = 'pointer';
+      if (arrowEnabled) {
+        arrowBtn.textContent = '方向鍵循環(↑←↓→)：開啟中';
+        arrowBtn.style.background = '#d97706';
+        arrowBtn.style.color = '#ffffff';
       } else {
-        wasdBtn.textContent = '方向序列循環：已關閉';
-        wasdBtn.style.background = '#374151';
-        wasdBtn.style.color = '#e5e7eb';
+        arrowBtn.textContent = '方向鍵循環(↑←↓→)：已關閉';
+        arrowBtn.style.background = '#374151';
+        arrowBtn.style.color = '#e5e7eb';
       }
     }
 
-    if (replayEnabled) {
-      replayBtn.textContent = '自動再戰偵測：開啟中';
-      replayBtn.style.background = '#2563eb';
-      replayBtn.style.color = '#ffffff';
+    if (autoReturnTownEnabled) {
+      returnTownBtn.textContent = '結算自動回城：開啟中';
+      returnTownBtn.style.background = '#2563eb';
+      returnTownBtn.style.color = '#ffffff';
     } else {
-      replayBtn.textContent = '自動再戰偵測：已暫停';
-      replayBtn.style.background = '#374151';
-      replayBtn.style.color = '#e5e7eb';
+      returnTownBtn.textContent = '結算自動回城：已暫停';
+      returnTownBtn.style.background = '#374151';
+      returnTownBtn.style.color = '#e5e7eb';
     }
 
     renderErudaButton();
@@ -1483,22 +1486,22 @@
     updateStatus();
   });
 
-  wasdBtn.addEventListener('click', () => {
-    if (wasdBtn.disabled) return;
-    wasdEnabled = !wasdEnabled;
-    if (wasdEnabled) {
-      startWasdLoop();
+  arrowBtn.addEventListener('click', () => {
+    if (arrowBtn.disabled) return;
+    arrowEnabled = !arrowEnabled;
+    if (arrowEnabled) {
+      startArrowLoop();
     } else {
-      stopWasdLoop();
+      stopArrowLoop();
     }
     renderButtons(isInTown());
     updateStatus();
   });
 
-  replayBtn.addEventListener('click', () => {
-    replayEnabled = !replayEnabled;
-    if (!replayEnabled) {
-      clearReplayPending();
+  returnTownBtn.addEventListener('click', () => {
+    autoReturnTownEnabled = !autoReturnTownEnabled;
+    if (!autoReturnTownEnabled) {
+      clearResultPending();
     }
     renderButtons(isInTown());
     updateStatus();
@@ -1515,14 +1518,15 @@
   const cleanup = () => {
     townAutoPref = false;
     spaceEnabled = false;
-    wasdEnabled = false;
-    replayEnabled = false;
+    arrowEnabled = false;
+    autoReturnTownEnabled = false;
+    preSettlementKeySnapshot = null;
     speedEnabled = false;
     restoreSpeedOriginals();
     clearTownWaitTimer();
-    clearReplayPending();
+    clearResultPending();
     stopSpaceHold();
-    stopWasdLoop();
+    stopArrowLoop();
     destroyErudaConsole();
     if (mainLoopTimer !== null) {
       clearInterval(mainLoopTimer);
@@ -1557,9 +1561,9 @@
     floorRow,
     spaceBtn,
     spaceIntervalRow,
-    wasdBtn,
+    arrowBtn,
     durationRow,
-    replayBtn,
+    returnTownBtn,
     erudaBtn,
     statusText
   );
@@ -1569,11 +1573,11 @@
   renderSpeedState();
   updateSilverRateHud();
   stepTownAutomation();
-  syncKeyControlsWithTown(isInTown());
+  syncKeyOutputs(isInTown());
 
   const controllerRef = { remove: cleanup };
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入整合版自主掛機、碼表變速、每分鐘銀兩與 Eruda 控制台');
+  console.log('已載入低耗電整合版輔助控制台（方向鍵 ↑←↓→、10s 結算偵測回城、銀兩/每分鐘、Eruda）');
 })();

@@ -198,6 +198,54 @@
   let silverRateTimer = origInterval(updateSilverRateHud, 500);
   window.__silverRateTimer = silverRateTimer;
 
+  // --- 直接開啟 Eruda 控制台（無多層按鈕） ---
+  const getTargetContext = () => {
+    const win =
+      window.__xjHost?.contentWindow ||
+      document.querySelector('iframe')?.contentWindow ||
+      window;
+    let doc = document;
+    try {
+      if (win && win.document) {
+        doc = win.document;
+      }
+    } catch (_) {
+      win = window;
+      doc = document;
+    }
+    return { win, doc };
+  };
+
+  const openErudaDirect = async (btnEl) => {
+    const { win, doc } = getTargetContext();
+    if (win.eruda) {
+      win.eruda.show();
+      return;
+    }
+
+    const prevText = btnEl.textContent;
+    btnEl.disabled = true;
+    btnEl.textContent = 'Eruda 載入中...';
+
+    try {
+      await new Promise((resolve, reject) => {
+        const script = doc.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/eruda';
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('Eruda 載入失敗'));
+        (doc.head || doc.documentElement).appendChild(script);
+      });
+      win.eruda?.init();
+      win.eruda?.show();
+      btnEl.textContent = 'Eruda 控制台（已開啟）';
+    } catch (err) {
+      console.error(err);
+      btnEl.textContent = prevText;
+    } finally {
+      btnEl.disabled = false;
+    }
+  };
+
   // --- 掛機機器人狀態 ---
   let townAutoPref = false;
   let spaceEnabled = true;
@@ -930,7 +978,7 @@
   controls.style.cssText = 'display:flex;align-items:center;gap:2px;';
 
   const minimizeBtn = document.createElement('button');
-  minimizeBtn.textContent = '－';
+  minimizeBtn.textContent = '—';
   minimizeBtn.title = '收合/展開';
   minimizeBtn.style.cssText =
     'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:14px;line-height:1;padding:0 4px;';
@@ -954,7 +1002,8 @@
     target === durationInput ||
     target === spaceIntervalInput ||
     target === floorSelect ||
-    target === speedSelect;
+    target === speedSelect ||
+    target === erudaBtn;
 
   const onPointerDown = (e) => {
     if (isInteractiveControl(e.target)) return;
@@ -1227,9 +1276,15 @@
     }
   });
 
-  // --- 自動再戰與狀態 ---
+  // --- 自動再戰、Eruda 除錯台與狀態 ---
   const replayBtn = document.createElement('button');
   replayBtn.style.cssText = btnStyle;
+
+  const erudaBtn = document.createElement('button');
+  erudaBtn.textContent = 'Eruda 除錯台';
+  erudaBtn.title = '直接載入並開啟 Eruda 控制台';
+  erudaBtn.style.cssText = `${btnStyle}background:#4b5563;color:#f9fafb;`;
+  erudaBtn.addEventListener('click', () => openErudaDirect(erudaBtn));
 
   const statusText = document.createElement('div');
   statusText.style.cssText =
@@ -1379,7 +1434,7 @@
     collapsed = !collapsed;
     body.style.display = collapsed ? 'none' : 'flex';
     header.style.marginBottom = collapsed ? '0' : '7px';
-    minimizeBtn.textContent = collapsed ? '＋' : '－';
+    minimizeBtn.textContent = collapsed ? '+' : '—';
   });
 
   const cleanup = () => {
@@ -1429,6 +1484,7 @@
     wasdBtn,
     durationRow,
     replayBtn,
+    erudaBtn,
     statusText
   );
   panel.append(header, body);
@@ -1443,5 +1499,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入整合版自主掛機、碼表變速與每分鐘銀兩統計控制台');
+  console.log('已載入整合版自主掛機、碼表變速、每分鐘銀兩與 Eruda 控制台');
 })();

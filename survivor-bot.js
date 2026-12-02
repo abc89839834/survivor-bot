@@ -74,6 +74,11 @@
   const origTimeout = window.setTimeout.bind(window);
   const origInterval = window.setInterval.bind(window);
 
+  // 保留原生 Console 函式供黑底監控日誌使用
+  const origLog = console.log.bind(console);
+  const origWarn = console.warn.bind(console);
+  const origError = console.error.bind(console);
+
   const getActiveSpeed = () => (speedEnabled ? speedMultiplier : 1.0);
 
   let lastRawTs = null;
@@ -149,21 +154,75 @@
     window.setInterval = origInterval;
   };
 
-  // --- 每分鐘銀兩計算模組（低頻每 1000ms 更新，兼顧流暢與低效能） ---
-  const parseHudSeconds = () => {
+  // --- 省電黑畫面狀態、日誌與數據讀取 ---
+  let blackScreenEnabled = false;
+  const blackScreenLogs = [];
+  const silverHistory = [];
+
+  const isElementVisible = (el) => {
+    if (!el) return false;
+    if (el.hidden || el.closest('[hidden]')) return false;
+    const style = window.getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  };
+
+  const parseHudTimerInfo = () => {
     const el = document.querySelector('#hud-timer');
-    if (!el) return null;
-    const match = el.textContent.trim().match(/(\d+):(\d{2})/);
-    if (!match) return null;
-    return parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
+    if (!el || !isElementVisible(el)) {
+      return { inBattle: false, displayText: '未在戰鬥中', seconds: null };
+    }
+    const raw = (el.textContent || '').trim();
+    const match = raw.match(/(\d+):(\d{2})/);
+    if (!match) {
+      return { inBattle: false, displayText: '未在戰鬥中', seconds: null };
+    }
+    const mins = parseInt(match[1], 10);
+    const secs = parseInt(match[2], 10);
+    return {
+      inBattle: true,
+      displayText: match[0],
+      seconds: mins * 60 + secs
+    };
+  };
+
+  const parseHudSeconds = () => {
+    const info = parseHudTimerInfo();
+    return info.seconds;
   };
 
   const parseHudSilver = () => {
     const el = document.querySelector('#hud-silver');
     if (!el) return null;
-    const match = el.textContent.match(/銀兩[：:]\s*([\d,]+)/);
+    const match = (el.textContent || '').match(/銀兩[：:]\s*([\d,]+)/);
     if (!match) return null;
     return parseInt(match[1].replace(/,/g, ''), 10);
+  };
+
+  // 讀取 #hud-wave 層數與波次資訊（例如："[死守雁門關・第 82 層・塞外峽谷前哨] 剩餘 60 秒 ｜ 待破敵 160"）
+  const parseFloorText = () => {
+    const waveEl = document.querySelector('#hud-wave');
+    if (waveEl && isElementVisible(waveEl)) {
+      const waveText = (waveEl.textContent || '')
+        .replace(/^["'“”]+|["'“”]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (waveText) {
+        return waveText;
+      }
+    }
+
+    const calloutEl = document.querySelector('#tower-floor-callout-text');
+    if (calloutEl && isElementVisible(calloutEl)) {
+      const calloutText = (calloutEl.textContent || '')
+        .replace(/^["'“”]+|["'“”]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (calloutText) {
+        return calloutText;
+      }
+    }
+
+    return '無層數資訊';
   };
 
   const formatWanSilver = (num) => {
@@ -188,23 +247,187 @@
     return `${formatWanSilver(perMinute)}銀兩/每分鐘`;
   };
 
-  const updateSilverRateHud = () => {
-    const silverEl = document.querySelector('#hud-silver');
-    if (!silverEl) return;
+  const getRollingSilverRateText = (silver, seconds, nowMs) => {
+    const overallRate =
+      silver !== null && !Number.isNaN(silver) && typeof seconds === 'number' && seconds > 0
+        ? Math.floor((silver / seconds) * 60)
+        : 0;
 
-    let rateEl = document.querySelector('#hud-silver-per-min');
-    if (!rateEl) {
-      rateEl = document.createElement('div');
-      rateEl.id = 'hud-silver-per-min';
-      rateEl.className = 'hud-silver';
-      if (silverEl.parentNode) {
-        silverEl.parentNode.insertBefore(rateEl, silverEl.nextSibling);
+    if (silver === null || Number.isNaN(silver)) {
+      return '近 1 分鐘：0銀兩/每分鐘';
+    }
+
+    silverHistory.push({ ts: nowMs, silver });
+    const windowStart = nowMs - 60000;
+    while (silverHistory.length > 0 && silverHistory[0].ts < windowStart) {
+      silverHistory.shift();
+    }
+
+    let rollingRate = overallRate;
+    if (silverHistory.length >= 2) {
+      const oldest = silverHistory[0];
+      const newest = silverHistory[silverHistory.length - 1];
+      const spanSec = (newest.ts - oldest.ts) / 1000;
+      if (spanSec >= 1) {
+        rollingRate = Math.floor(((newest.silver - oldest.silver) / spanSec) * 60);
       }
     }
-    const nextText = getSilverRateText();
-    if (rateEl.textContent !== nextText) {
-      rateEl.textContent = nextText;
+
+    return `近 1 分鐘：${formatWanSilver(rollingRate)}銀兩/每分鐘`;
+  };
+
+  let blackOverlay = null;
+  let elBlackTimer = null;
+  let elBlackSilverOverall = null;
+  let elBlackSilverRolling = null;
+  let elBlackFloor = null;
+  let elBlackLogs = null;
+
+  const renderBlackLogs = () => {
+    if (!elBlackLogs) return;
+    elBlackLogs.innerHTML = blackScreenLogs
+      .map((item) => {
+        const color =
+          item.type === 'ERR' ? '#f87171' : item.type === 'WARN' ? '#fbbf24' : '#cbd5e1';
+        return `<div style="color:${color};">[${item.timeStr}] [${item.type}] ${item.msg.replace(/</g, '&lt;')}</div>`;
+      })
+      .join('');
+    elBlackLogs.scrollTop = elBlackLogs.scrollHeight;
+  };
+
+  const pushBlackLog = (type, args) => {
+    const msg = args
+      .map((a) => {
+        if (typeof a === 'string') return a;
+        try {
+          return JSON.stringify(a);
+        } catch {
+          return String(a);
+        }
+      })
+      .join(' ');
+    const timeStr = new Date().toLocaleTimeString('zh-TW', { hour12: false });
+    blackScreenLogs.push({ timeStr, type, msg });
+    if (blackScreenLogs.length > 80) blackScreenLogs.shift();
+    if (blackScreenEnabled) {
+      renderBlackLogs();
     }
+  };
+
+  console.log = (...args) => {
+    origLog(...args);
+    pushBlackLog('LOG', args);
+  };
+  console.warn = (...args) => {
+    origWarn(...args);
+    pushBlackLog('WARN', args);
+  };
+  console.error = (...args) => {
+    origError(...args);
+    pushBlackLog('ERR', args);
+  };
+
+  const createBlackScreenOverlay = () => {
+    const overlay = document.createElement('div');
+    overlay.id = '__survivor_black_screen__';
+    overlay.style.cssText = [
+      'position: fixed',
+      'inset: 0',
+      'z-index: 2147483640',
+      'background: #05070a',
+      'color: #e2e8f0',
+      'font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      'padding: 20px 24px',
+      'display: none',
+      'flex-direction: column',
+      'gap: 12px',
+      'overflow: hidden'
+    ].join(';');
+
+    overlay.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #1e293b;padding-bottom:10px;padding-right:235px;">
+        <div>
+          <div style="font-size:17px;font-weight:700;color:#34d399;">省電黑畫面監控中</div>
+          <div style="font-size:12px;color:#94a3b8;margin-top:2px;">每 1 秒更新一次｜主面板浮於最上層</div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
+          <div style="font-size:11px;color:#94a3b8;">遊戲進行時間（碼錶）</div>
+          <div id="__bs_timer__" style="font-size:19px;font-weight:700;color:#f8fafc;margin-top:4px;">未在戰鬥中</div>
+        </div>
+
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
+          <div style="font-size:11px;color:#94a3b8;">銀兩/每分鐘</div>
+          <div id="__bs_silver_overall__" style="font-size:19px;font-weight:700;color:#fbbf24;margin-top:4px;">0銀兩/每分鐘</div>
+          <div id="__bs_silver_rolling__" style="font-size:12px;color:#38bdf8;margin-top:4px;">近 1 分鐘：0銀兩/每分鐘</div>
+        </div>
+
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
+          <div style="font-size:11px;color:#94a3b8;">當前層數</div>
+          <div id="__bs_floor__" style="font-size:15px;font-weight:700;color:#c084fc;margin-top:4px;line-height:1.4;word-break:break-word;">無層數資訊</div>
+        </div>
+      </div>
+
+      <div style="flex:1;min-height:0;display:flex;flex-direction:column;background:#090d16;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+          <span style="font-size:12px;color:#94a3b8;">Console 狀態紀錄</span>
+          <button id="__bs_clear_logs__" style="background:#1e293b;color:#e2e8f0;border:none;border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;">清除紀錄</button>
+        </div>
+        <div id="__bs_logs__" style="flex:1;overflow-y:auto;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all;"></div>
+      </div>
+    `;
+
+    document.documentElement.appendChild(overlay);
+    elBlackTimer = overlay.querySelector('#__bs_timer__');
+    elBlackSilverOverall = overlay.querySelector('#__bs_silver_overall__');
+    elBlackSilverRolling = overlay.querySelector('#__bs_silver_rolling__');
+    elBlackFloor = overlay.querySelector('#__bs_floor__');
+    elBlackLogs = overlay.querySelector('#__bs_logs__');
+
+    overlay.querySelector('#__bs_clear_logs__')?.addEventListener('click', () => {
+      blackScreenLogs.length = 0;
+      renderBlackLogs();
+    });
+
+    return overlay;
+  };
+
+  const updateBlackScreenStats = (nowMs = Date.now()) => {
+    if (!blackScreenEnabled || !blackOverlay) return;
+    const timerInfo = parseHudTimerInfo();
+    const silver = parseHudSilver();
+    const floorText = parseFloorText();
+    const overallText = getSilverRateText();
+    const rollingText = getRollingSilverRateText(silver, timerInfo.seconds, nowMs);
+
+    if (elBlackTimer) elBlackTimer.textContent = timerInfo.displayText;
+    if (elBlackSilverOverall) elBlackSilverOverall.textContent = overallText;
+    if (elBlackSilverRolling) elBlackSilverRolling.textContent = rollingText;
+    if (elBlackFloor) elBlackFloor.textContent = floorText;
+  };
+
+  // --- 每分鐘銀兩計算模組（低頻每 1000ms 更新，兼顧流暢與低效能） ---
+  const updateSilverRateHud = () => {
+    const silverEl = document.querySelector('#hud-silver');
+    if (silverEl) {
+      let rateEl = document.querySelector('#hud-silver-per-min');
+      if (!rateEl) {
+        rateEl = document.createElement('div');
+        rateEl.id = 'hud-silver-per-min';
+        rateEl.className = 'hud-silver';
+        if (silverEl.parentNode) {
+          silverEl.parentNode.insertBefore(rateEl, silverEl.nextSibling);
+        }
+      }
+      const nextText = getSilverRateText();
+      if (rateEl.textContent !== nextText) {
+        rateEl.textContent = nextText;
+      }
+    }
+
+    updateBlackScreenStats(Date.now());
   };
 
   let silverRateTimer = origInterval(updateSilverRateHud, 1000);
@@ -286,7 +509,7 @@
         hideErudaEntryButton(win, doc);
         setErudaVisibility(true);
       } catch (err) {
-        console.error(err);
+        origError(err);
       } finally {
         erudaLoading = false;
         renderErudaButton();
@@ -321,7 +544,6 @@
   let arrowEnabled = false;
   let autoReturnTownEnabled = true;
 
-  // 結算前開關快照（僅在結算觸發時記錄，回副本後恢復）
   let preSettlementKeySnapshot = null;
 
   let floorSelection = String(DEFAULT_FLOOR);
@@ -339,7 +561,6 @@
   let arrowIndex = 0;
   let activeArrowKey = null;
 
-  // 結算偵測與點擊狀態（10s 偵測、2s 緩衝、5s 防連點冷卻）
   let lastResultCheckAt = 0;
   let resultDelayTimer = null;
   let pendingResultUntil = 0;
@@ -697,7 +918,6 @@
     pendingResultUntil = 0;
   };
 
-  // 務必「返回揚州主城」與「再戰」兩個按鈕同時出現且可互動，才算結算畫面
   const findSettlementButtons = () => {
     const replayNorm = normalizeText(REPLAY_TARGET_TEXT);
     const returnTownNorm = normalizeText(RETURN_TOWN_TEXT);
@@ -727,7 +947,6 @@
     return null;
   };
 
-  // 結算畫面處理：快照並關閉空白/方向鍵、停止輸出、緩衝 2s 後點返回揚州主城
   const handleSettlementDetected = (returnTownBtn) => {
     if (preSettlementKeySnapshot === null) {
       preSettlementKeySnapshot = {
@@ -767,7 +986,9 @@
       }
 
       const pair = findSettlementButtons();
-      const targetBtn = pair?.returnTownBtn || (returnTownBtn && isActuallyInteractable(returnTownBtn) ? returnTownBtn : null);
+      const targetBtn =
+        pair?.returnTownBtn ||
+        (returnTownBtn && isActuallyInteractable(returnTownBtn) ? returnTownBtn : null);
 
       if (autoReturnTownEnabled && targetBtn) {
         lastReturnTownClickAt = clickNow;
@@ -952,7 +1173,6 @@
     ensureScanLoopSpeed(inTown);
 
     if (!inTown) {
-      // 回到副本：若先前因結算快照暫存過開關狀態，則恢復結算前設定；否則維持預設未啟用
       if (wasInTown) {
         restoreKeysAfterSettlementIfNeeded();
       }
@@ -997,6 +1217,8 @@
     }
   };
 
+  blackOverlay = createBlackScreenOverlay();
+
   const panel = document.createElement('div');
   panel.style.cssText = [
     'position: fixed',
@@ -1029,7 +1251,7 @@
 
   const title = document.createElement('span');
   title.textContent = '⠿ 目迷目迷目艮-輔助工具';
-  title.style.cssText = 'font-weight: 600; font-size: 13px;';
+  title.style.cssText = 'font-weight: 600; font-size: 24px;';
 
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;align-items:center;gap:2px;';
@@ -1060,7 +1282,8 @@
     target === spaceIntervalInput ||
     target === floorSelect ||
     target === speedSelect ||
-    target === erudaBtn;
+    target === erudaBtn ||
+    target === blackScreenBtn;
 
   const onPointerDown = (e) => {
     if (isInteractiveControl(e.target)) return;
@@ -1333,9 +1556,40 @@
     }
   });
 
-  // --- 結算自動回城、Eruda 除錯台與狀態 ---
+  // --- 結算自動回城、省電黑畫面、Eruda 除錯台與狀態 ---
   const returnTownBtn = document.createElement('button');
   returnTownBtn.style.cssText = btnStyle;
+
+  const blackScreenBtn = document.createElement('button');
+  blackScreenBtn.style.cssText = btnStyle;
+
+  const renderBlackScreenButton = () => {
+    if (blackScreenEnabled) {
+      blackScreenBtn.textContent = '省電黑畫面：開啟中（點此關閉）';
+      blackScreenBtn.style.background = '#10b981';
+      blackScreenBtn.style.color = '#052e16';
+    } else {
+      blackScreenBtn.textContent = '省電黑畫面';
+      blackScreenBtn.style.background = '#374151';
+      blackScreenBtn.style.color = '#e5e7eb';
+    }
+  };
+
+  const setBlackScreenMode = (active) => {
+    blackScreenEnabled = Boolean(active);
+    if (blackOverlay) {
+      blackOverlay.style.display = blackScreenEnabled ? 'flex' : 'none';
+    }
+    renderBlackScreenButton();
+    if (blackScreenEnabled) {
+      updateBlackScreenStats(Date.now());
+      renderBlackLogs();
+    }
+  };
+
+  blackScreenBtn.addEventListener('click', () => {
+    setBlackScreenMode(!blackScreenEnabled);
+  });
 
   const erudaBtn = document.createElement('button');
   erudaBtn.style.cssText = btnStyle;
@@ -1457,6 +1711,7 @@
       returnTownBtn.style.color = '#e5e7eb';
     }
 
+    renderBlackScreenButton();
     renderErudaButton();
   };
 
@@ -1520,6 +1775,7 @@
     spaceEnabled = false;
     arrowEnabled = false;
     autoReturnTownEnabled = false;
+    blackScreenEnabled = false;
     preSettlementKeySnapshot = null;
     speedEnabled = false;
     restoreSpeedOriginals();
@@ -1528,6 +1784,11 @@
     stopSpaceHold();
     stopArrowLoop();
     destroyErudaConsole();
+
+    console.log = origLog;
+    console.warn = origWarn;
+    console.error = origError;
+
     if (mainLoopTimer !== null) {
       clearInterval(mainLoopTimer);
       mainLoopTimer = null;
@@ -1543,6 +1804,10 @@
     const rateEl = document.querySelector('#hud-silver-per-min');
     if (rateEl) {
       rateEl.remove();
+    }
+    if (blackOverlay) {
+      blackOverlay.remove();
+      blackOverlay = null;
     }
     header.removeEventListener('pointerdown', onPointerDown);
     window.removeEventListener('pointermove', onPointerMove);
@@ -1564,6 +1829,7 @@
     arrowBtn,
     durationRow,
     returnTownBtn,
+    blackScreenBtn,
     erudaBtn,
     statusText
   );
@@ -1579,5 +1845,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入低耗電整合版輔助控制台（方向鍵 ↑←↓→、10s 結算偵測回城、銀兩/每分鐘、Eruda）');
+  console.log('已載入低耗電整合版輔助控制台（層數偵測已更新為 #hud-wave）');
 })();

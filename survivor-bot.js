@@ -375,23 +375,28 @@
     }
   };
 
+  let isForwardingToEruda = false;
+
   const logToAllConsoles = (level, args) => {
     const fn = level === 'ERR' ? origError : level === 'WARN' ? origWarn : origLog;
     try {
       fn(...args);
     } catch (_) {}
     pushBlackLog(level, args);
-    // 若頁面或 iframe 中已載入 Eruda，直接同步寫入其 console 面板
+
+    if (isForwardingToEruda) return;
     try {
-      const { win } = getTargetContext();
-      const erudaConsole = win?.eruda?.get?.('console');
-      if (erudaConsole) {
-        const method = level === 'ERR' ? 'error' : level === 'WARN' ? 'warn' : 'log';
-        if (typeof erudaConsole[method] === 'function') {
-          erudaConsole[method](...args);
-        }
+      const { win, doc } = getTargetContext();
+      if (!win?.eruda || !isErudaInitialized(win, doc)) return;
+      const erudaConsole = win.eruda.get?.('console');
+      const method = level === 'ERR' ? 'error' : level === 'WARN' ? 'warn' : 'log';
+      if (erudaConsole && typeof erudaConsole[method] === 'function') {
+        isForwardingToEruda = true;
+        erudaConsole[method](...args);
       }
-    } catch (_) {}
+    } catch (_) {} finally {
+      isForwardingToEruda = false;
+    }
   };
 
   console.log = (...args) => logToAllConsoles('LOG', args);
@@ -592,9 +597,12 @@
   const isErudaInitialized = (win, doc) => {
     if (!win?.eruda) return false;
     if (win.eruda._isInit === true) return true;
-    if (win.eruda._shadowRoot || win.eruda._$el) return true;
-    const domEl = doc?.querySelector('#eruda') || document.querySelector('#eruda');
-    return Boolean(domEl);
+    if (typeof win.eruda.get === 'function') {
+      try {
+        if (win.eruda.get('console')) return true;
+      } catch (_) {}
+    }
+    return false;
   };
 
   const ensureErudaInitialized = (win, doc) => {
@@ -1250,51 +1258,60 @@
     const pauseBtn = findPauseButton();
     if (pauseBtn) {
       const rect = pauseBtn.getBoundingClientRect();
+      const attrs = Array.from(pauseBtn.attributes || [])
+        .map((a) => `${a.name}="${a.value}"`)
+        .join(' ');
       console.log(
-        `[撤離診斷] 找到暫停鍵 id=${pauseBtn.id || '無'} text="${normalizeText(pauseBtn.textContent)}" pos=(${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)}x${Math.round(rect.height)})`
+        `[撤離診斷] 暫停鍵 tag=${pauseBtn.tagName} pos=(${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)}x${Math.round(rect.height)}) attrs=[${attrs}] text="${normalizeText(pauseBtn.textContent)}"`
       );
       dispatchFullClick(pauseBtn);
-      // 同步觸發 Enter / Space 鍵盤確認與原生 onclick 屬性，提升部分瀏覽器/框架觸發率
+
+      // 針對文字節點/子元素直接派發 click，部分框架將監聽器綁在內部 span 或 icon
+      const childNodes = Array.from(pauseBtn.childNodes || []).filter((n) => n.nodeType === 1);
+      childNodes.forEach((child) => {
+        try {
+          child.dispatchEvent(
+            new MouseEvent('click', {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              view: window,
+              clientX: rect.left + rect.width / 2,
+              clientY: rect.top + rect.height / 2,
+              button: 0,
+              buttons: 1
+            })
+          );
+          if (typeof child.click === 'function') child.click();
+        } catch (_) {}
+      });
+
+      // 同步觸發原生 onclick 屬性
       try {
         if (typeof pauseBtn.onclick === 'function') {
           pauseBtn.onclick.call(pauseBtn, new MouseEvent('click', { bubbles: true, cancelable: true }));
         }
       } catch (_) {}
-      ['Enter', ' '].forEach((k) => {
-        const code = k === ' ' ? 'Space' : 'Enter';
-        const keyCode = k === ' ' ? 32 : 13;
-        [pauseBtn, document.activeElement, document, window].filter(Boolean).forEach((target) => {
-          try {
-            target.dispatchEvent(
-              new KeyboardEvent('keydown', {
-                key: k,
-                code,
-                keyCode,
-                which: keyCode,
-                bubbles: true,
-                cancelable: true
-              })
-            );
-            target.dispatchEvent(
-              new KeyboardEvent('keyup', {
-                key: k,
-                code,
-                keyCode,
-                which: keyCode,
-                bubbles: true,
-                cancelable: true
-              })
-            );
-          } catch (_) {}
-        });
-      });
+    } else {
+      console.warn('[撤離診斷] 找不到暫停鍵（#btn-pause 或含「暫停」文字按鈕）');
     }
+
     // 同步補送 ESC 快捷鍵，避免遊戲暫停按鈕僅綁定特定事件
     const escSpec = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 };
     getKeyTargets().forEach((el) => {
       try {
         el.dispatchEvent(
           new KeyboardEvent('keydown', {
+            key: escSpec.key,
+            code: escSpec.code,
+            keyCode: escSpec.keyCode,
+            which: escSpec.which,
+            bubbles: true,
+            cancelable: true
+          })
+        );
+        el.dispatchEvent(
+          new KeyboardEvent('keyup', {
             key: escSpec.key,
             code: escSpec.code,
             keyCode: escSpec.keyCode,

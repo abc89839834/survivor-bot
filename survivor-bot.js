@@ -375,28 +375,16 @@
     }
   };
 
-  let isForwardingToEruda = false;
-
   const logToAllConsoles = (level, args) => {
+    const firstArg = typeof args[0] === 'string' ? args[0] : '';
+    if (firstArg.includes('[Eruda] Please call "eruda.init()" first')) {
+      return;
+    }
     const fn = level === 'ERR' ? origError : level === 'WARN' ? origWarn : origLog;
     try {
       fn(...args);
     } catch (_) {}
     pushBlackLog(level, args);
-
-    if (isForwardingToEruda) return;
-    try {
-      const { win, doc } = getTargetContext();
-      if (!win?.eruda || !isErudaInitialized(win, doc)) return;
-      const erudaConsole = win.eruda.get?.('console');
-      const method = level === 'ERR' ? 'error' : level === 'WARN' ? 'warn' : 'log';
-      if (erudaConsole && typeof erudaConsole[method] === 'function') {
-        isForwardingToEruda = true;
-        erudaConsole[method](...args);
-      }
-    } catch (_) {} finally {
-      isForwardingToEruda = false;
-    }
   };
 
   console.log = (...args) => logToAllConsoles('LOG', args);
@@ -571,20 +559,19 @@
   let silverRateTimer = origInterval(updateSilverRateHud, 1000);
   window.__silverRateTimer = silverRateTimer;
 
-  // --- Eruda 控制台整合（修正未初始化呼叫 show/hide/destroy 報錯，並隱藏原生齒輪浮窗） ---
+  // --- Eruda 控制台整合（鎖定主視窗、嚴格追蹤 init 狀態並阻斷未初始化內部噪音） ---
   let erudaVisible = false;
   let erudaLoading = false;
+  let erudaInitialized = false;
   let erudaTargetWin = null;
   let erudaTargetDoc = null;
 
   const getTargetContext = () => {
-    let win =
-      window.__xjHost?.contentWindow ||
-      document.querySelector('iframe')?.contentWindow ||
-      window;
+    let win = window;
     let doc = document;
     try {
-      if (win && win.document) {
+      if (window.__xjHost && window.__xjHost.contentWindow && window.__xjHost.contentWindow.document) {
+        win = window.__xjHost.contentWindow;
         doc = win.document;
       }
     } catch (_) {
@@ -594,37 +581,14 @@
     return { win, doc };
   };
 
-  const isErudaInitialized = (win, doc) => {
+  const isErudaInitialized = (win) => {
     if (!win?.eruda) return false;
-    if (win.eruda._isInit === true) return true;
-    if (typeof win.eruda.get === 'function') {
-      try {
-        if (win.eruda.get('console')) return true;
-      } catch (_) {}
+    if (erudaInitialized && win.eruda._isInit !== false) return true;
+    if (win.eruda._isInit === true) {
+      erudaInitialized = true;
+      return true;
     }
     return false;
-  };
-
-  const ensureErudaInitialized = (win, doc) => {
-    if (!win?.eruda) return false;
-    if (!isErudaInitialized(win, doc)) {
-      win.eruda.init({
-        tool: ['console', 'elements', 'network', 'info'],
-        useShadowDom: true,
-        autoScale: true
-      });
-      // 初始化後重播已累積的輔助工具日誌到 Eruda Console，避免開啟時一片空白
-      try {
-        const erudaConsole = win.eruda.get?.('console');
-        if (erudaConsole) {
-          blackScreenLogs.slice(-30).forEach((item) => {
-            const m = item.type === 'ERR' ? 'error' : item.type === 'WARN' ? 'warn' : 'log';
-            erudaConsole[m]?.(`[${item.timeStr}] ${item.msg}`);
-          });
-        }
-      } catch (_) {}
-    }
-    return isErudaInitialized(win, doc);
   };
 
   const hideErudaEntryButton = (win, doc) => {
@@ -642,6 +606,20 @@
     } catch (_) {}
   };
 
+  const ensureErudaInitialized = (win, doc) => {
+    if (!win?.eruda) return false;
+    if (!isErudaInitialized(win)) {
+      win.eruda.init({
+        tool: ['console', 'elements', 'network', 'info'],
+        useShadowDom: true,
+        autoScale: true
+      });
+      erudaInitialized = true;
+      hideErudaEntryButton(win, doc);
+    }
+    return isErudaInitialized(win);
+  };
+
   const setErudaVisibility = (show) => {
     const { win, doc } = getTargetContext();
     erudaTargetWin = win;
@@ -651,12 +629,27 @@
     if (!ensureErudaInitialized(win, doc)) return;
     hideErudaEntryButton(win, doc);
 
-    if (show) {
-      win.eruda.show();
-      erudaVisible = true;
-    } else {
-      win.eruda.hide();
-      erudaVisible = false;
+    try {
+      if (show) {
+        win.eruda.show();
+        erudaVisible = true;
+      } else {
+        win.eruda.hide();
+        erudaVisible = false;
+      }
+    } catch (err) {
+      origWarn('[Eruda] 切換顯示狀態異常，嘗試重新初始化', err);
+      erudaInitialized = false;
+      if (ensureErudaInitialized(win, doc)) {
+        hideErudaEntryButton(win, doc);
+        if (show) {
+          win.eruda.show();
+          erudaVisible = true;
+        } else {
+          win.eruda.hide();
+          erudaVisible = false;
+        }
+      }
     }
     renderErudaButton();
   };
@@ -704,7 +697,7 @@
       const { win: fallbackWin, doc: fallbackDoc } = getTargetContext();
       const win = erudaTargetWin || fallbackWin;
       const doc = erudaTargetDoc || fallbackDoc;
-      if (win?.eruda && isErudaInitialized(win, doc) && typeof win.eruda.destroy === 'function') {
+      if (win?.eruda && isErudaInitialized(win) && typeof win.eruda.destroy === 'function') {
         win.eruda.destroy();
       }
       const rootEl =
@@ -714,6 +707,7 @@
         rootEl.remove();
       }
     } catch (_) {}
+    erudaInitialized = false;
     erudaVisible = false;
     erudaTargetWin = null;
     erudaTargetDoc = null;
@@ -1255,73 +1249,37 @@
   };
 
   const triggerPauseAction = () => {
-    const pauseBtn = findPauseButton();
-    if (pauseBtn) {
-      const rect = pauseBtn.getBoundingClientRect();
-      const attrs = Array.from(pauseBtn.attributes || [])
-        .map((a) => `${a.name}="${a.value}"`)
-        .join(' ');
-      console.log(
-        `[撤離診斷] 暫停鍵 tag=${pauseBtn.tagName} pos=(${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)}x${Math.round(rect.height)}) attrs=[${attrs}] text="${normalizeText(pauseBtn.textContent)}"`
-      );
-      dispatchFullClick(pauseBtn);
+    const escSpec = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 };
+    const targets = [
+      window,
+      document,
+      document.documentElement,
+      document.body,
+      document.activeElement,
+      ...Array.from(document.querySelectorAll('canvas'))
+    ].filter(Boolean);
+    const uniqueTargets = [...new Set(targets)];
 
-      // 針對文字節點/子元素直接派發 click，部分框架將監聽器綁在內部 span 或 icon
-      const childNodes = Array.from(pauseBtn.childNodes || []).filter((n) => n.nodeType === 1);
-      childNodes.forEach((child) => {
+    uniqueTargets.forEach((el) => {
+      ['keydown', 'keypress', 'keyup'].forEach((type) => {
         try {
-          child.dispatchEvent(
-            new MouseEvent('click', {
+          el.dispatchEvent(
+            new KeyboardEvent(type, {
+              key: escSpec.key,
+              code: escSpec.code,
+              keyCode: escSpec.keyCode,
+              which: escSpec.which,
+              charCode: type === 'keypress' ? escSpec.keyCode : 0,
               bubbles: true,
               cancelable: true,
               composed: true,
-              view: window,
-              clientX: rect.left + rect.width / 2,
-              clientY: rect.top + rect.height / 2,
-              button: 0,
-              buttons: 1
+              view: window
             })
           );
-          if (typeof child.click === 'function') child.click();
         } catch (_) {}
       });
-
-      // 同步觸發原生 onclick 屬性
-      try {
-        if (typeof pauseBtn.onclick === 'function') {
-          pauseBtn.onclick.call(pauseBtn, new MouseEvent('click', { bubbles: true, cancelable: true }));
-        }
-      } catch (_) {}
-    } else {
-      console.warn('[撤離診斷] 找不到暫停鍵（#btn-pause 或含「暫停」文字按鈕）');
-    }
-
-    // 同步補送 ESC 快捷鍵，避免遊戲暫停按鈕僅綁定特定事件
-    const escSpec = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 };
-    getKeyTargets().forEach((el) => {
-      try {
-        el.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: escSpec.key,
-            code: escSpec.code,
-            keyCode: escSpec.keyCode,
-            which: escSpec.which,
-            bubbles: true,
-            cancelable: true
-          })
-        );
-        el.dispatchEvent(
-          new KeyboardEvent('keyup', {
-            key: escSpec.key,
-            code: escSpec.code,
-            keyCode: escSpec.keyCode,
-            which: escSpec.which,
-            bubbles: true,
-            cancelable: true
-          })
-        );
-      } catch (_) {}
     });
+    console.log('[撤離] 已發送鍵盤 ESC 觸發暫停面板');
   };
 
   // 打完指定層數（進入 retreatTargetFloor + 1 層時）執行：暫停 -> 撤離並結算獎勵

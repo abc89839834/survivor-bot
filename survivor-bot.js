@@ -1094,9 +1094,18 @@
     retreatInProgress = false;
   };
 
+  const isButtonActionable = (el) => {
+    if (!el || !(el instanceof Element)) return false;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+    if (el.hidden || el.closest('[hidden]')) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    return true;
+  };
+
   const findPauseButton = () => {
     const byId = document.getElementById(PAUSE_BTN_ID);
-    if (byId && isRenderedOnScreen(byId) && !byId.disabled) {
+    if (byId && isButtonActionable(byId)) {
       return byId;
     }
     return findRenderedMatch(
@@ -1107,7 +1116,7 @@
 
   const findRetreatButton = () => {
     const byId = document.getElementById(RETREAT_BTN_ID);
-    if (byId && isRenderedOnScreen(byId) && !byId.disabled) {
+    if (byId && isButtonActionable(byId)) {
       return byId;
     }
     const targetNorm = normalizeText(RETREAT_BTN_TEXT);
@@ -1117,7 +1126,33 @@
   const isPauseDialogOpen = () => {
     const dlg = document.getElementById('pause-dialog');
     if (!dlg) return false;
-    return dlg.open === true || isRenderedOnScreen(dlg);
+    if (dlg.open === true) return true;
+    if (dlg.hidden || dlg.closest('[hidden]')) return false;
+    const style = window.getComputedStyle(dlg);
+    return style.display !== 'none' && style.visibility !== 'hidden';
+  };
+
+  const triggerPauseAction = () => {
+    const pauseBtn = findPauseButton();
+    if (pauseBtn) {
+      dispatchFullClick(pauseBtn);
+    }
+    // 同步補送 ESC / P 快捷鍵，避免遊戲暫停按鈕僅綁定特定事件
+    const escSpec = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 };
+    getKeyTargets().forEach((el) => {
+      try {
+        el.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: escSpec.key,
+            code: escSpec.code,
+            keyCode: escSpec.keyCode,
+            which: escSpec.which,
+            bubbles: true,
+            cancelable: true
+          })
+        );
+      } catch (_) {}
+    });
   };
 
   // 打完指定層數（進入 retreatTargetFloor + 1 層時）執行：暫停 -> 撤離並結算獎勵
@@ -1162,26 +1197,20 @@
       }
 
       if (!isPauseDialogOpen()) {
-        const pauseBtn = findPauseButton();
-        if (pauseBtn) {
-          dispatchFullClick(pauseBtn);
-        }
+        triggerPauseAction();
       }
 
-      if (attempt < 10) {
+      if (attempt < 15) {
         retreatStepTimer = setTimeout(() => stepClickRetreat(attempt + 1), RETREAT_STEP_INTERVAL_MS);
       } else {
-        origWarn('[撤離] 等待「撤離並結算獎勵」逾時，重置流程');
+        origWarn('[撤離] 暫停視窗未開啟或找不到「撤離並結算獎勵」，重置流程並等待下次掃描');
         clearRetreatSequence();
         updateStatus();
       }
     };
 
     if (!isPauseDialogOpen()) {
-      const pauseBtn = findPauseButton();
-      if (pauseBtn) {
-        dispatchFullClick(pauseBtn);
-      }
+      triggerPauseAction();
     }
 
     retreatStepTimer = setTimeout(() => stepClickRetreat(0), RETREAT_STEP_INTERVAL_MS);
@@ -1542,14 +1571,14 @@
   ].join(';');
 
   const title = document.createElement('span');
-  title.textContent = '目迷目迷目艮';
-  title.style.cssText = 'font-weight: 700; font-size: 18pt; line-height: 1.1; white-space: nowrap;';
+  title.textContent = '⠿ 目迷目迷目艮';
+  title.style.cssText = 'font-weight: 700; font-size: 18pt; line-height: 1.15; white-space: nowrap;';
 
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;';
 
   const minimizeBtn = document.createElement('button');
-  minimizeBtn.textContent = '—';
+  minimizeBtn.textContent = '-';
   minimizeBtn.title = '收合/展開';
   minimizeBtn.style.cssText =
     'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:18pt;line-height:1;padding:2px 6px;';
@@ -2166,7 +2195,7 @@
     collapsed = !collapsed;
     body.style.display = collapsed ? 'none' : 'flex';
     header.style.marginBottom = collapsed ? '0' : '8px';
-    minimizeBtn.textContent = collapsed ? '+' : '—';
+    minimizeBtn.textContent = collapsed ? '+' : '-';
   });
 
   const cleanup = () => {

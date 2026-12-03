@@ -1545,6 +1545,7 @@
     clickedFloorInTown = true;
     if (clickTowerChallengeIfPresent()) {
       startPostLaunchWait(now);
+      origLog('[進塔] 已點擊登塔挑戰，等待 10 秒再判斷有無進塔');
     }
     return true;
   };
@@ -1583,6 +1584,7 @@
     if (clickTowerChallengeIfPresent()) {
       lastTownActionAt = now;
       startPostLaunchWait(now);
+      origLog('[進塔] 已點擊登塔挑戰，等待 10 秒再判斷有無進塔');
       return;
     }
 
@@ -1591,8 +1593,6 @@
       lastTownActionAt = now;
       clickedFloorInTown = false;
       dispatchFullClick(stationBtn);
-      startPostLaunchWait(now);
-      origLog('[進塔] 已點擊出擊，等待 10 秒再判斷有無進塔');
     }
   };
 
@@ -2169,7 +2169,7 @@
     let locText = `副本（${scanSec}s 節能）`;
     if (Date.now() < postLaunchWaitUntil) {
       const remainWaitSec = Math.max(0.1, (postLaunchWaitUntil - Date.now()) / 1000).toFixed(1);
-      locText = `出擊等待進塔（${remainWaitSec}s）`;
+      locText = `登塔等待進塔（${remainWaitSec}s）`;
     } else if (inTown) {
       if (townAutoPref && townReadyAt > Date.now()) {
         const remainTownSec = Math.max(0.1, (townReadyAt - Date.now()) / 1000).toFixed(1);

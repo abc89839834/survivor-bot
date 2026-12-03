@@ -1182,8 +1182,42 @@
     const pauseBtn = findPauseButton();
     if (pauseBtn) {
       dispatchFullClick(pauseBtn);
+      // 同步觸發 Enter / Space 鍵盤確認與原生 onclick 屬性，提升部分瀏覽器/框架觸發率
+      try {
+        if (typeof pauseBtn.onclick === 'function') {
+          pauseBtn.onclick.call(pauseBtn, new MouseEvent('click', { bubbles: true, cancelable: true }));
+        }
+      } catch (_) {}
+      ['Enter', ' '].forEach((k) => {
+        const code = k === ' ' ? 'Space' : 'Enter';
+        const keyCode = k === ' ' ? 32 : 13;
+        [pauseBtn, document.activeElement, document, window].filter(Boolean).forEach((target) => {
+          try {
+            target.dispatchEvent(
+              new KeyboardEvent('keydown', {
+                key: k,
+                code,
+                keyCode,
+                which: keyCode,
+                bubbles: true,
+                cancelable: true
+              })
+            );
+            target.dispatchEvent(
+              new KeyboardEvent('keyup', {
+                key: k,
+                code,
+                keyCode,
+                which: keyCode,
+                bubbles: true,
+                cancelable: true
+              })
+            );
+          } catch (_) {}
+        });
+      });
     }
-    // 同步補送 ESC / P 快捷鍵，避免遊戲暫停按鈕僅綁定特定事件
+    // 同步補送 ESC 快捷鍵，避免遊戲暫停按鈕僅綁定特定事件
     const escSpec = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 };
     getKeyTargets().forEach((el) => {
       try {

@@ -1542,8 +1542,8 @@
   ].join(';');
 
   const title = document.createElement('span');
-  title.textContent = '⠿ 目迷目迷目艮';
-  title.style.cssText = 'font-weight: 700; font-size: 20pt; line-height: 1.1; white-space: nowrap;';
+  title.textContent = '目迷目迷目艮';
+  title.style.cssText = 'font-weight: 700; font-size: 18pt; line-height: 1.1; white-space: nowrap;';
 
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;';
@@ -1552,13 +1552,13 @@
   minimizeBtn.textContent = '—';
   minimizeBtn.title = '收合/展開';
   minimizeBtn.style.cssText =
-    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:20pt;line-height:1;padding:2px 6px;';
+    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:18pt;line-height:1;padding:2px 6px;';
 
   const closeBtn = document.createElement('button');
   closeBtn.textContent = '✕';
   closeBtn.title = '停止所有功能、還原碼表並移除';
   closeBtn.style.cssText =
-    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:20pt;line-height:1;padding:2px 6px;';
+    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:18pt;line-height:1;padding:2px 6px;';
 
   controls.append(minimizeBtn, closeBtn);
   header.append(title, controls);

@@ -375,18 +375,28 @@
     }
   };
 
-  console.log = (...args) => {
-    origLog(...args);
-    pushBlackLog('LOG', args);
+  const logToAllConsoles = (level, args) => {
+    const fn = level === 'ERR' ? origError : level === 'WARN' ? origWarn : origLog;
+    try {
+      fn(...args);
+    } catch (_) {}
+    pushBlackLog(level, args);
+    // 若頁面或 iframe 中已載入 Eruda，直接同步寫入其 console 面板
+    try {
+      const { win } = getTargetContext();
+      const erudaConsole = win?.eruda?.get?.('console');
+      if (erudaConsole) {
+        const method = level === 'ERR' ? 'error' : level === 'WARN' ? 'warn' : 'log';
+        if (typeof erudaConsole[method] === 'function') {
+          erudaConsole[method](...args);
+        }
+      }
+    } catch (_) {}
   };
-  console.warn = (...args) => {
-    origWarn(...args);
-    pushBlackLog('WARN', args);
-  };
-  console.error = (...args) => {
-    origError(...args);
-    pushBlackLog('ERR', args);
-  };
+
+  console.log = (...args) => logToAllConsoles('LOG', args);
+  console.warn = (...args) => logToAllConsoles('WARN', args);
+  console.error = (...args) => logToAllConsoles('ERR', args);
 
   const renderSafeThrottleButton = () => {
     if (!btnSafeThrottle) return;
@@ -590,7 +600,21 @@
   const ensureErudaInitialized = (win, doc) => {
     if (!win?.eruda) return false;
     if (!isErudaInitialized(win, doc)) {
-      win.eruda.init();
+      win.eruda.init({
+        tool: ['console', 'elements', 'network', 'info'],
+        useShadowDom: true,
+        autoScale: true
+      });
+      // 初始化後重播已累積的輔助工具日誌到 Eruda Console，避免開啟時一片空白
+      try {
+        const erudaConsole = win.eruda.get?.('console');
+        if (erudaConsole) {
+          blackScreenLogs.slice(-30).forEach((item) => {
+            const m = item.type === 'ERR' ? 'error' : item.type === 'WARN' ? 'warn' : 'log';
+            erudaConsole[m]?.(`[${item.timeStr}] ${item.msg}`);
+          });
+        }
+      } catch (_) {}
     }
     return isErudaInitialized(win, doc);
   };
@@ -872,16 +896,60 @@
     return null;
   };
 
+  const fireTouchTap = (node, cx, cy) => {
+    if (!node || typeof TouchEvent !== 'function') return;
+    try {
+      const touchInit = {
+        identifier: Date.now() % 100000,
+        target: node,
+        clientX: cx,
+        clientY: cy,
+        pageX: cx + window.scrollX,
+        pageY: cy + window.scrollY,
+        screenX: cx,
+        screenY: cy,
+        radiusX: 4,
+        radiusY: 4,
+        rotationAngle: 0,
+        force: 1
+      };
+      const touchObj = typeof Touch === 'function' ? new Touch(touchInit) : touchInit;
+      node.dispatchEvent(
+        new TouchEvent('touchstart', {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          view: window,
+          touches: [touchObj],
+          targetTouches: [touchObj],
+          changedTouches: [touchObj]
+        })
+      );
+      node.dispatchEvent(
+        new TouchEvent('touchend', {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          view: window,
+          touches: [],
+          targetTouches: [],
+          changedTouches: [touchObj]
+        })
+      );
+    } catch (_) {}
+  };
+
   const firePointerAndMouseClick = (node, opts) => {
     if (!node) return;
     const hasPointer = typeof PointerEvent === 'function';
+    fireTouchTap(node, opts.clientX, opts.clientY);
     try {
       if (hasPointer) {
         node.dispatchEvent(
           new PointerEvent('pointerdown', {
             ...opts,
             pointerId: 1,
-            pointerType: 'mouse',
+            pointerType: 'touch',
             isPrimary: true
           })
         );
@@ -892,7 +960,7 @@
           new PointerEvent('pointerup', {
             ...opts,
             pointerId: 1,
-            pointerType: 'mouse',
+            pointerType: 'touch',
             isPrimary: true
           })
         );
@@ -1181,6 +1249,10 @@
   const triggerPauseAction = () => {
     const pauseBtn = findPauseButton();
     if (pauseBtn) {
+      const rect = pauseBtn.getBoundingClientRect();
+      console.log(
+        `[撤離診斷] 找到暫停鍵 id=${pauseBtn.id || '無'} text="${normalizeText(pauseBtn.textContent)}" pos=(${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)}x${Math.round(rect.height)})`
+      );
       dispatchFullClick(pauseBtn);
       // 同步觸發 Enter / Space 鍵盤確認與原生 onclick 屬性，提升部分瀏覽器/框架觸發率
       try {

@@ -44,15 +44,16 @@
   const KEY_REPEAT_MS = 120;
 
   // 低耗電排程：主城 1000ms、副本與結算偵測預設 10000ms（安全降載時 20000ms）、結算點擊緩衝 2000ms
-  const TOWN_SCAN_INTERVAL_MS = 1000;
+  const TOWN_SCAN_INTERVAL_MS = 250;
   const DUNGEON_SCAN_INTERVAL_MS = 10000;
   const DUNGEON_SAFE_THROTTLE_INTERVAL_MS = 20000;
   const RESULT_CHECK_INTERVAL_MS = 10000;
   const RESULT_SAFE_THROTTLE_INTERVAL_MS = 20000;
   const RESULT_CLICK_DELAY_MS = 2000;
   const RETURN_TOWN_COOLDOWN_MS = 5000;
-  const TOWN_CLICK_COOLDOWN_MS = 1000;
-  const TOWN_ENTRY_DELAY_MS = 1000;
+  const TOWN_CLICK_COOLDOWN_MS = 250;
+  const TOWN_ENTRY_DELAY_MS = 500;
+  const POST_STATION_FOLLOWUP_MS = 250;
   const TOWN_POST_LAUNCH_WAIT_MS = 10000;
   const RETREAT_STEP_INTERVAL_MS = 1000;
   const RETREAT_COOLDOWN_MS = 5000;
@@ -1314,10 +1315,15 @@
       if (retreatBtn) {
         dispatchFullClick(retreatBtn);
         lastRetreatCompletedAt = Date.now();
-        replayCount += 1;
-        origLog(`[撤離] 已點擊「${RETREAT_BTN_TEXT}」（累計再戰：${replayCount} 次）`);
+        origLog(`[撤離] 已點擊「${RETREAT_BTN_TEXT}」，啟動結算畫面偵測`);
         clearRetreatSequence();
         updateStatus();
+        lastResultCheckAt = 0;
+        checkSettlementScreen(Date.now());
+        setTimeout(() => {
+          lastResultCheckAt = 0;
+          checkSettlementScreen(Date.now());
+        }, 400);
         return;
       }
 
@@ -1593,6 +1599,17 @@
       lastTownActionAt = now;
       clickedFloorInTown = false;
       dispatchFullClick(stationBtn);
+      setTimeout(() => {
+        if (!townAutoPref || !isInTown() || Date.now() < postLaunchWaitUntil) return;
+        const nextFloorBtn = findSelectedFloorButton();
+        if (nextFloorBtn && !clickedFloorInTown) {
+          if (isHighestFloorMode()) {
+            executeTownClickSteps();
+          } else {
+            clickFloorAndTower(nextFloorBtn, Date.now());
+          }
+        }
+      }, POST_STATION_FOLLOWUP_MS);
     }
   };
 
@@ -2175,7 +2192,7 @@
         const remainTownSec = Math.max(0.1, (townReadyAt - Date.now()) / 1000).toFixed(1);
         locText = `主城（${remainTownSec}s 進塔）`;
       } else {
-        locText = '主城（1s 掃描）';
+        locText = '主城（0.25s 掃描）';
       }
     }
 

@@ -872,15 +872,41 @@
     return null;
   };
 
+  const firePointerAndMouseClick = (node, opts) => {
+    if (!node) return;
+    const hasPointer = typeof PointerEvent === 'function';
+    try {
+      if (hasPointer) {
+        node.dispatchEvent(
+          new PointerEvent('pointerdown', {
+            ...opts,
+            pointerId: 1,
+            pointerType: 'mouse',
+            isPrimary: true
+          })
+        );
+      }
+      node.dispatchEvent(new MouseEvent('mousedown', opts));
+      if (hasPointer) {
+        node.dispatchEvent(
+          new PointerEvent('pointerup', {
+            ...opts,
+            pointerId: 1,
+            pointerType: 'mouse',
+            isPrimary: true
+          })
+        );
+      }
+      node.dispatchEvent(new MouseEvent('mouseup', opts));
+      node.dispatchEvent(new MouseEvent('click', opts));
+    } catch (_) {}
+  };
+
   const dispatchFullClick = (el) => {
     if (!el) return;
     const targetButton = el.closest('button, [role="button"], a') || el;
     try {
       targetButton.scrollIntoView?.({ block: 'center', inline: 'nearest' });
-    } catch (_) {}
-
-    try {
-      targetButton.focus?.();
     } catch (_) {}
 
     const rect = targetButton.getBoundingClientRect();
@@ -893,22 +919,42 @@
       composed: true,
       view: window,
       clientX: cx,
-      clientY: cy
+      clientY: cy,
+      button: 0,
+      buttons: 1
     };
 
     const span = targetButton.querySelector('span');
-    const targets = [...new Set([span, targetButton, el].filter(Boolean))];
+    const targets = [...new Set([targetButton, span, el].filter(Boolean))];
 
+    // 先派發合成指標/滑鼠事件，再呼叫原生 click()
     targets.forEach((node) => {
-      node.dispatchEvent(new PointerEvent('pointerdown', { ...opts, pointerId: 1 }));
-      node.dispatchEvent(new MouseEvent('mousedown', opts));
-      node.dispatchEvent(new PointerEvent('pointerup', { ...opts, pointerId: 1 }));
-      node.dispatchEvent(new MouseEvent('mouseup', opts));
-      node.dispatchEvent(new MouseEvent('click', opts));
+      firePointerAndMouseClick(node, opts);
     });
 
     if (typeof targetButton.click === 'function') {
-      targetButton.click();
+      try {
+        targetButton.click();
+      } catch (_) {}
+    }
+
+    // 針對部分以元素座標命中或聚焦後 Enter/Space 觸發的按鈕補送一次點擊與鍵盤確認
+    try {
+      const hitEl =
+        Number.isFinite(cx) && Number.isFinite(cy) && cx > 0 && cy > 0
+          ? document.elementFromPoint(cx, cy)
+          : null;
+      if (hitEl && hitEl !== targetButton && !targetButton.contains(hitEl) && !hitEl.closest('#__survivor_black_screen__')) {
+        firePointerAndMouseClick(hitEl, opts);
+      }
+    } catch (_) {}
+
+    try {
+      targetButton.focus?.({ preventScroll: true });
+    } catch (_) {
+      try {
+        targetButton.focus?.();
+      } catch (_) {}
     }
   };
 

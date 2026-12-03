@@ -53,7 +53,8 @@
   const RETURN_TOWN_COOLDOWN_MS = 5000;
   const TOWN_CLICK_COOLDOWN_MS = 1000;
   const TOWN_ENTRY_DELAY_MS = 1000;
-  const RETREAT_STEP_INTERVAL_MS = 600;
+  const TOWN_POST_LAUNCH_WAIT_MS = 10000;
+  const RETREAT_STEP_INTERVAL_MS = 1000;
   const RETREAT_COOLDOWN_MS = 5000;
 
   const SPEED_OPTIONS = [
@@ -756,6 +757,7 @@
   let clickedFloorInTown = false;
   let clickedTowerInTown = false;
   let lastTownActionAt = 0;
+  let postLaunchWaitUntil = 0;
 
   let mainLoopTimer = null;
   let currentScanIntervalMs = 0;
@@ -1248,32 +1250,32 @@
     return style.display !== 'none' && style.visibility !== 'hidden';
   };
 
-  const triggerPauseAction = () => {
-    const escSpec = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 };
-    const dispatchTarget =
-      (document.activeElement && document.activeElement !== document.body
-        ? document.activeElement
-        : null) ||
-      document.querySelector('canvas') ||
-      window;
+  let lastEscSentAt = 0;
 
-    ['keydown', 'keyup'].forEach((type) => {
-      try {
-        dispatchTarget.dispatchEvent(
-          new KeyboardEvent(type, {
-            key: escSpec.key,
-            code: escSpec.code,
-            keyCode: escSpec.keyCode,
-            which: escSpec.which,
-            bubbles: true,
-            cancelable: true,
-            composed: true,
-            view: window
-          })
-        );
-      } catch (_) {}
-    });
-    console.log('[撤離] 已發送單次鍵盤 ESC 觸發暫停面板');
+  const triggerPauseAction = () => {
+    const now = Date.now();
+    // 防止 1.2 秒內重複送出 ESC 導致暫停面板剛開就被關掉
+    if (now - lastEscSentAt < 1200) {
+      return;
+    }
+    lastEscSentAt = now;
+
+    const escSpec = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 };
+    try {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: escSpec.key,
+          code: escSpec.code,
+          keyCode: escSpec.keyCode,
+          which: escSpec.which,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          view: window
+        })
+      );
+    } catch (_) {}
+    origLog(`[撤離] 已派發單次 Escape keydown（t=${now}）`);
   };
 
   // 打完指定層數（進入 retreatTargetFloor + 1 層時）執行：暫停 -> 撤離並結算獎勵
@@ -1319,13 +1321,13 @@
         return;
       }
 
-      // 若暫停視窗已開，就只等撤離按鈕，不再重複按 ESC 關掉視窗；僅在尚未開啟且嘗試次數有限時補送一次 ESC
-      if (!isPauseDialogOpen() && escSentCount < 2 && attempt % 3 === 0) {
+      // 單次撤離流程最多只送出 1 次 ESC，避免重複按 ESC 把面板關掉
+      if (!isPauseDialogOpen() && escSentCount === 0 && Date.now() - lastEscSentAt >= 1500) {
         triggerPauseAction();
         escSentCount += 1;
       }
 
-      if (attempt < 15) {
+      if (attempt < 12) {
         retreatStepTimer = setTimeout(() => stepClickRetreat(attempt + 1), RETREAT_STEP_INTERVAL_MS);
       } else {
         origWarn('[撤離] 暫停視窗未開啟或找不到「撤離並結算獎勵」，重置流程並等待下次掃描');
@@ -1446,6 +1448,7 @@
     spaceEnabled = Boolean(preSettlementKeySnapshot.spaceEnabled);
     arrowEnabled = Boolean(preSettlementKeySnapshot.arrowEnabled);
     preSettlementKeySnapshot = null;
+    postLaunchWaitUntil = 0;
   };
 
   const checkSettlementScreen = (now = Date.now()) => {
@@ -1530,17 +1533,25 @@
     clearHighestFloorDelay();
   };
 
+  const startPostLaunchWait = (now = Date.now()) => {
+    postLaunchWaitUntil = now + TOWN_POST_LAUNCH_WAIT_MS;
+    clearTownWaitTimer();
+  };
+
   const clickFloorAndTower = (floorBtn, now = Date.now()) => {
     if (!floorBtn) return false;
     lastTownActionAt = now;
     dispatchFullClick(floorBtn);
     clickedFloorInTown = true;
-    clickTowerChallengeIfPresent();
+    if (clickTowerChallengeIfPresent()) {
+      startPostLaunchWait(now);
+    }
     return true;
   };
 
   const executeTownClickSteps = () => {
     const now = Date.now();
+    if (now < postLaunchWaitUntil) return;
     if (now - lastTownActionAt < TOWN_CLICK_COOLDOWN_MS) return;
 
     const floorBtn = findSelectedFloorButton();
@@ -1553,7 +1564,7 @@
             highestFloorDelayTimer = null;
             highestFloorReadyAt = 0;
             const latestBtn = findHighestFloorButton();
-            if (townAutoPref && isInTown() && latestBtn) {
+            if (townAutoPref && isInTown() && latestBtn && Date.now() >= postLaunchWaitUntil) {
               clickFloorAndTower(latestBtn, Date.now());
             }
             updateStatus();
@@ -1571,6 +1582,7 @@
 
     if (clickTowerChallengeIfPresent()) {
       lastTownActionAt = now;
+      startPostLaunchWait(now);
       return;
     }
 
@@ -1579,6 +1591,8 @@
       lastTownActionAt = now;
       clickedFloorInTown = false;
       dispatchFullClick(stationBtn);
+      startPostLaunchWait(now);
+      origLog('[進塔] 已點擊出擊，等待 10 秒再判斷有無進塔');
     }
   };
 
@@ -1612,10 +1626,17 @@
   };
 
   const stepTownAutomation = () => {
+    const now = Date.now();
+    if (now < postLaunchWaitUntil) {
+      ensureScanLoopSpeed(true);
+      return;
+    }
+
     const inTown = isInTown();
     ensureScanLoopSpeed(inTown);
 
     if (!inTown) {
+      postLaunchWaitUntil = 0;
       if (wasInTown) {
         restoreKeysAfterSettlementIfNeeded();
       }
@@ -2146,7 +2167,10 @@
     const scanSec = Math.round(getDungeonScanIntervalMs() / 1000);
     const checkSec = Math.round(getResultCheckIntervalMs() / 1000);
     let locText = `副本（${scanSec}s 節能）`;
-    if (inTown) {
+    if (Date.now() < postLaunchWaitUntil) {
+      const remainWaitSec = Math.max(0.1, (postLaunchWaitUntil - Date.now()) / 1000).toFixed(1);
+      locText = `出擊等待進塔（${remainWaitSec}s）`;
+    } else if (inTown) {
       if (townAutoPref && townReadyAt > Date.now()) {
         const remainTownSec = Math.max(0.1, (townReadyAt - Date.now()) / 1000).toFixed(1);
         locText = `主城（${remainTownSec}s 進塔）`;
@@ -2334,6 +2358,7 @@
     safeThrottleEnabled = false;
     blackLogsDirty = false;
     preSettlementKeySnapshot = null;
+    postLaunchWaitUntil = 0;
     speedEnabled = false;
     restoreSpeedOriginals();
     clearTownWaitTimer();

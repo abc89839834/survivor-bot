@@ -15,12 +15,16 @@
   const STATION_BTN_ID = 'btn-town-battle';
   const STATION_BTN_TEXT = '驛站長・出擊';
   const TOWER_BTN_PREFIX = '★ 登塔挑戰【死守雁門關・';
+  const PAUSE_BTN_ID = 'btn-pause';
+  const RETREAT_BTN_ID = 'btn-pause-tower-retreat';
+  const RETREAT_BTN_TEXT = '撤離並結算獎勵';
 
   const FLOOR_MODE_HIGHEST = 'highest';
   const FLOOR_MIN = 1;
   const FLOOR_MAX = 301;
   const FLOOR_STEP = 5;
-  const DEFAULT_FLOOR = 41;
+  const DEFAULT_FLOOR = 96;
+  const DEFAULT_RETREAT_TARGET_FLOOR = 100;
   const HIGHEST_FLOOR_DETECT_DELAY_MS = 2000;
 
   // 對應原本 W, A, S, D, W, S, A, W, D, S 的上下左右序列
@@ -36,17 +40,21 @@
   const DEFAULT_ARROW_HOLD_MS = 1000;
 
   const MIN_SPACE_INTERVAL_MS = 100;
-  const DEFAULT_SPACE_INTERVAL_MS = 500;
+  const DEFAULT_SPACE_INTERVAL_MS = 2000;
   const KEY_REPEAT_MS = 120;
 
-  // 低耗電排程：主城 1000ms、副本與結算偵測皆為 10000ms、結算點擊緩衝 2000ms
+  // 低耗電排程：主城 1000ms、副本與結算偵測預設 10000ms（安全降載時 20000ms）、結算點擊緩衝 2000ms
   const TOWN_SCAN_INTERVAL_MS = 1000;
   const DUNGEON_SCAN_INTERVAL_MS = 10000;
+  const DUNGEON_SAFE_THROTTLE_INTERVAL_MS = 20000;
   const RESULT_CHECK_INTERVAL_MS = 10000;
+  const RESULT_SAFE_THROTTLE_INTERVAL_MS = 20000;
   const RESULT_CLICK_DELAY_MS = 2000;
   const RETURN_TOWN_COOLDOWN_MS = 5000;
   const TOWN_CLICK_COOLDOWN_MS = 1000;
   const TOWN_ENTRY_DELAY_MS = 1000;
+  const RETREAT_STEP_INTERVAL_MS = 600;
+  const RETREAT_COOLDOWN_MS = 5000;
 
   const SPEED_OPTIONS = [
     ...Array.from({ length: 11 }, (_, i) => Number((1 + i * 0.1).toFixed(2))),
@@ -154,10 +162,15 @@
     window.setInterval = origInterval;
   };
 
-  // --- 省電黑畫面狀態、日誌與數據讀取 ---
+  // --- 省電黑畫面與安全降載狀態 ---
   let blackScreenEnabled = false;
+  let safeThrottleEnabled = false;
+  let blackLogsDirty = false;
   const blackScreenLogs = [];
   const silverHistory = [];
+
+  // 再戰次數（統計「返回揚州主城」及「撤離並結算獎勵」回城次數）
+  let replayCount = 0;
 
   const isElementVisible = (el) => {
     if (!el) return false;
@@ -198,8 +211,7 @@
     return parseInt(match[1].replace(/,/g, ''), 10);
   };
 
-  // 讀取 #hud-wave 層數與波次資訊（例如："[死守雁門關・第 82 層・塞外峽谷前哨] 剩餘 60 秒 ｜ 待破敵 160"）
-  const parseFloorText = () => {
+  const getRawWaveOrCalloutText = () => {
     const waveEl = document.querySelector('#hud-wave');
     if (waveEl && isElementVisible(waveEl)) {
       const waveText = (waveEl.textContent || '')
@@ -222,7 +234,48 @@
       }
     }
 
-    return '無層數資訊';
+    return '';
+  };
+
+  // 解析當前層數數字（例如從 "[死守雁門關・第 82 層・塞外峽谷前哨] 剩餘 60 秒 ｜ 待破敵 160" 取出 82）
+  const parseCurrentFloorNumber = () => {
+    const raw = getRawWaveOrCalloutText();
+    if (!raw) return null;
+    const match = raw.match(/第\s*(\d+)\s*層/);
+    if (!match) return null;
+    const num = parseInt(match[1], 10);
+    return Number.isFinite(num) ? num : null;
+  };
+
+  // 解析三行層數資訊：第 1 行層數名稱（保持單行）、第 2 行剩餘時間、第 3 行剩餘擊殺數
+  const parseFloorDisplayLines = () => {
+    const raw = getRawWaveOrCalloutText();
+    if (!raw) {
+      return {
+        line1: '無層數資訊',
+        line2: '',
+        line3: ''
+      };
+    }
+
+    const titleMatch = raw.match(/^(\[[^\]]+\])/);
+    const remainTimeMatch = raw.match(/(剩餘\s*\d+\s*秒)/);
+    const remainEnemyMatch = raw.match(/(待破敵\s*\d+)/);
+
+    if (titleMatch || remainTimeMatch || remainEnemyMatch) {
+      const line1 = titleMatch
+        ? titleMatch[1]
+        : raw.split(/剩餘|｜|\|/)[0].trim() || raw;
+      const line2 = remainTimeMatch ? remainTimeMatch[1] : '';
+      const line3 = remainEnemyMatch ? remainEnemyMatch[1] : '';
+      return { line1, line2, line3 };
+    }
+
+    return {
+      line1: raw,
+      line2: '',
+      line3: ''
+    };
   };
 
   const formatWanSilver = (num) => {
@@ -278,10 +331,14 @@
 
   let blackOverlay = null;
   let elBlackTimer = null;
+  let elBlackReplayCount = null;
   let elBlackSilverOverall = null;
   let elBlackSilverRolling = null;
-  let elBlackFloor = null;
+  let elBlackFloorLine1 = null;
+  let elBlackFloorLine2 = null;
+  let elBlackFloorLine3 = null;
   let elBlackLogs = null;
+  let btnSafeThrottle = null;
 
   const renderBlackLogs = () => {
     if (!elBlackLogs) return;
@@ -293,6 +350,7 @@
       })
       .join('');
     elBlackLogs.scrollTop = elBlackLogs.scrollHeight;
+    blackLogsDirty = false;
   };
 
   const pushBlackLog = (type, args) => {
@@ -309,7 +367,10 @@
     const timeStr = new Date().toLocaleTimeString('zh-TW', { hour12: false });
     blackScreenLogs.push({ timeStr, type, msg });
     if (blackScreenLogs.length > 80) blackScreenLogs.shift();
-    if (blackScreenEnabled) {
+    blackLogsDirty = true;
+
+    // 安全降載開啟時改由 1 秒週期批次更新，避免高頻 log 頻繁重排 DOM
+    if (blackScreenEnabled && !safeThrottleEnabled) {
       renderBlackLogs();
     }
   };
@@ -327,6 +388,33 @@
     pushBlackLog('ERR', args);
   };
 
+  const renderSafeThrottleButton = () => {
+    if (!btnSafeThrottle) return;
+    if (safeThrottleEnabled) {
+      btnSafeThrottle.textContent = '安全降載：開啟中（20s掃描＋批次日誌）';
+      btnSafeThrottle.style.background = '#0284c7';
+      btnSafeThrottle.style.color = '#ffffff';
+    } else {
+      btnSafeThrottle.textContent = '安全降載：已關閉（標準節能）';
+      btnSafeThrottle.style.background = '#1e293b';
+      btnSafeThrottle.style.color = '#e2e8f0';
+    }
+  };
+
+  const setSafeThrottleEnabled = (enabled) => {
+    safeThrottleEnabled = Boolean(enabled);
+    renderSafeThrottleButton();
+    if (typeof ensureScanLoopSpeed === 'function' && typeof isInTown === 'function') {
+      ensureScanLoopSpeed(isInTown());
+    }
+    if (blackScreenEnabled && blackLogsDirty) {
+      renderBlackLogs();
+    }
+    if (typeof updateStatus === 'function') {
+      updateStatus();
+    }
+  };
+
   const createBlackScreenOverlay = () => {
     const overlay = document.createElement('div');
     overlay.id = '__survivor_black_screen__';
@@ -337,37 +425,47 @@
       'background: #05070a',
       'color: #e2e8f0',
       'font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      'padding: 20px 24px',
+      'padding: 18px 20px',
       'display: none',
       'flex-direction: column',
-      'gap: 12px',
+      'gap: 10px',
       'overflow: hidden'
     ].join(';');
 
     overlay.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #1e293b;padding-bottom:10px;padding-right:235px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-bottom:1px solid #1e293b;padding-bottom:10px;padding-right:250px;">
         <div>
           <div style="font-size:17px;font-weight:700;color:#34d399;">省電黑畫面監控中</div>
-          <div style="font-size:12px;color:#94a3b8;margin-top:2px;">每 1 秒更新一次｜主面板浮於最上層</div>
+          <div style="font-size:12px;color:#94a3b8;margin-top:2px;">每 1 秒更新一次｜主面板浮於最上層｜碼表計時不受影響</div>
+        </div>
+        <button id="__bs_safe_throttle__" style="border:1px solid #334155;border-radius:6px;padding:7px 12px;font-weight:700;cursor:pointer;font-size:12px;">
+          安全降載：已關閉（標準節能）
+        </button>
+      </div>
+
+      <div style="display:grid;grid-template-columns:minmax(108px, 0.72fr) minmax(100px, 0.68fr) minmax(175px, 1.15fr);gap:8px;">
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:8px 10px;">
+          <div style="font-size:11px;color:#94a3b8;">遊戲時間（碼錶）</div>
+          <div id="__bs_timer__" style="font-size:16px;font-weight:700;color:#f8fafc;margin-top:4px;white-space:nowrap;">未在戰鬥中</div>
+        </div>
+
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:8px 10px;">
+          <div style="font-size:11px;color:#94a3b8;">再戰次數</div>
+          <div id="__bs_replay_count__" style="font-size:18px;font-weight:700;color:#34d399;margin-top:4px;">0 次</div>
+        </div>
+
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:8px 10px;">
+          <div style="font-size:11px;color:#94a3b8;">銀兩/每分鐘</div>
+          <div id="__bs_silver_overall__" style="font-size:17px;font-weight:700;color:#fbbf24;margin-top:4px;">0銀兩/每分鐘</div>
+          <div id="__bs_silver_rolling__" style="font-size:11px;color:#38bdf8;margin-top:3px;">近 1 分鐘：0銀兩/每分鐘</div>
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;">
-        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
-          <div style="font-size:11px;color:#94a3b8;">遊戲進行時間（碼錶）</div>
-          <div id="__bs_timer__" style="font-size:19px;font-weight:700;color:#f8fafc;margin-top:4px;">未在戰鬥中</div>
-        </div>
-
-        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
-          <div style="font-size:11px;color:#94a3b8;">銀兩/每分鐘</div>
-          <div id="__bs_silver_overall__" style="font-size:19px;font-weight:700;color:#fbbf24;margin-top:4px;">0銀兩/每分鐘</div>
-          <div id="__bs_silver_rolling__" style="font-size:12px;color:#38bdf8;margin-top:4px;">近 1 分鐘：0銀兩/每分鐘</div>
-        </div>
-
-        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
-          <div style="font-size:11px;color:#94a3b8;">當前層數</div>
-          <div id="__bs_floor__" style="font-size:15px;font-weight:700;color:#c084fc;margin-top:4px;line-height:1.4;word-break:break-word;">無層數資訊</div>
-        </div>
+      <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:12px 14px;">
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">當前層數</div>
+        <div id="__bs_floor_line1__" style="font-size:17px;font-weight:700;color:#c084fc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">無層數資訊</div>
+        <div id="__bs_floor_line2__" style="font-size:14px;font-weight:600;color:#e2e8f0;margin-top:4px;min-height:18px;"></div>
+        <div id="__bs_floor_line3__" style="font-size:14px;font-weight:600;color:#38bdf8;margin-top:2px;min-height:18px;"></div>
       </div>
 
       <div style="flex:1;min-height:0;display:flex;flex-direction:column;background:#090d16;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
@@ -381,13 +479,24 @@
 
     document.documentElement.appendChild(overlay);
     elBlackTimer = overlay.querySelector('#__bs_timer__');
+    elBlackReplayCount = overlay.querySelector('#__bs_replay_count__');
     elBlackSilverOverall = overlay.querySelector('#__bs_silver_overall__');
     elBlackSilverRolling = overlay.querySelector('#__bs_silver_rolling__');
-    elBlackFloor = overlay.querySelector('#__bs_floor__');
+    elBlackFloorLine1 = overlay.querySelector('#__bs_floor_line1__');
+    elBlackFloorLine2 = overlay.querySelector('#__bs_floor_line2__');
+    elBlackFloorLine3 = overlay.querySelector('#__bs_floor_line3__');
     elBlackLogs = overlay.querySelector('#__bs_logs__');
+    btnSafeThrottle = overlay.querySelector('#__bs_safe_throttle__');
+
+    renderSafeThrottleButton();
+
+    btnSafeThrottle?.addEventListener('click', () => {
+      setSafeThrottleEnabled(!safeThrottleEnabled);
+    });
 
     overlay.querySelector('#__bs_clear_logs__')?.addEventListener('click', () => {
       blackScreenLogs.length = 0;
+      blackLogsDirty = false;
       renderBlackLogs();
     });
 
@@ -398,14 +507,28 @@
     if (!blackScreenEnabled || !blackOverlay) return;
     const timerInfo = parseHudTimerInfo();
     const silver = parseHudSilver();
-    const floorText = parseFloorText();
+    const floorLines = parseFloorDisplayLines();
     const overallText = getSilverRateText();
     const rollingText = getRollingSilverRateText(silver, timerInfo.seconds, nowMs);
 
     if (elBlackTimer) elBlackTimer.textContent = timerInfo.displayText;
+    if (elBlackReplayCount) elBlackReplayCount.textContent = `${replayCount} 次`;
     if (elBlackSilverOverall) elBlackSilverOverall.textContent = overallText;
     if (elBlackSilverRolling) elBlackSilverRolling.textContent = rollingText;
-    if (elBlackFloor) elBlackFloor.textContent = floorText;
+
+    if (elBlackFloorLine1) elBlackFloorLine1.textContent = floorLines.line1;
+    if (elBlackFloorLine2) {
+      elBlackFloorLine2.textContent = floorLines.line2;
+      elBlackFloorLine2.style.display = floorLines.line2 ? 'block' : 'none';
+    }
+    if (elBlackFloorLine3) {
+      elBlackFloorLine3.textContent = floorLines.line3;
+      elBlackFloorLine3.style.display = floorLines.line3 ? 'block' : 'none';
+    }
+
+    if (safeThrottleEnabled && blackLogsDirty) {
+      renderBlackLogs();
+    }
   };
 
   // --- 每分鐘銀兩計算模組（低頻每 1000ms 更新，兼顧流暢與低效能） ---
@@ -433,7 +556,7 @@
   let silverRateTimer = origInterval(updateSilverRateHud, 1000);
   window.__silverRateTimer = silverRateTimer;
 
-  // --- Eruda 控制台整合（隱藏原生齒輪浮窗，由面板按鈕直接切換顯示/隱藏） ---
+  // --- Eruda 控制台整合（修正未初始化呼叫 show/hide/destroy 報錯，並隱藏原生齒輪浮窗） ---
   let erudaVisible = false;
   let erudaLoading = false;
   let erudaTargetWin = null;
@@ -454,6 +577,22 @@
       doc = document;
     }
     return { win, doc };
+  };
+
+  const isErudaInitialized = (win, doc) => {
+    if (!win?.eruda) return false;
+    if (win.eruda._isInit === true) return true;
+    if (win.eruda._shadowRoot || win.eruda._$el) return true;
+    const domEl = doc?.querySelector('#eruda') || document.querySelector('#eruda');
+    return Boolean(domEl);
+  };
+
+  const ensureErudaInitialized = (win, doc) => {
+    if (!win?.eruda) return false;
+    if (!isErudaInitialized(win, doc)) {
+      win.eruda.init();
+    }
+    return isErudaInitialized(win, doc);
   };
 
   const hideErudaEntryButton = (win, doc) => {
@@ -477,7 +616,9 @@
     erudaTargetDoc = doc;
     if (!win.eruda) return;
 
+    if (!ensureErudaInitialized(win, doc)) return;
     hideErudaEntryButton(win, doc);
+
     if (show) {
       win.eruda.show();
       erudaVisible = true;
@@ -498,14 +639,20 @@
       erudaLoading = true;
       renderErudaButton();
       try {
-        await new Promise((resolve, reject) => {
-          const script = doc.createElement('script');
-          script.src = 'https://cdn.jsdelivr.net/npm/eruda';
-          script.onload = resolve;
-          script.onerror = () => reject(new Error('Eruda 載入失敗'));
-          (doc.head || doc.documentElement).appendChild(script);
-        });
-        win.eruda?.init();
+        const existingScript =
+          doc.querySelector('script[data-survivor-eruda="1"]') ||
+          Array.from(doc.scripts || []).find((s) => (s.src || '').includes('eruda'));
+        if (!existingScript) {
+          await new Promise((resolve, reject) => {
+            const script = doc.createElement('script');
+            script.src = 'https://cdn.jsdelivr.net/npm/eruda';
+            script.dataset.survivorEruda = '1';
+            script.onload = resolve;
+            script.onerror = () => reject(new Error('Eruda 載入失敗'));
+            (doc.head || doc.documentElement).appendChild(script);
+          });
+        }
+        ensureErudaInitialized(win, doc);
         hideErudaEntryButton(win, doc);
         setErudaVisibility(true);
       } catch (err) {
@@ -522,12 +669,14 @@
 
   const destroyErudaConsole = () => {
     try {
-      const win = erudaTargetWin || getTargetContext().win;
-      if (win?.eruda && typeof win.eruda.destroy === 'function') {
+      const { win: fallbackWin, doc: fallbackDoc } = getTargetContext();
+      const win = erudaTargetWin || fallbackWin;
+      const doc = erudaTargetDoc || fallbackDoc;
+      if (win?.eruda && isErudaInitialized(win, doc) && typeof win.eruda.destroy === 'function') {
         win.eruda.destroy();
       }
       const rootEl =
-        erudaTargetDoc?.querySelector('#eruda') ||
+        doc?.querySelector('#eruda') ||
         document.querySelector('#eruda');
       if (rootEl) {
         rootEl.remove();
@@ -543,6 +692,13 @@
   let spaceEnabled = false;
   let arrowEnabled = false;
   let autoReturnTownEnabled = true;
+
+  // 到達指定層數後自動暫停並「撤離並結算獎勵」
+  let autoRetreatEnabled = false;
+  let retreatTargetFloor = DEFAULT_RETREAT_TARGET_FLOOR;
+  let retreatStepTimer = null;
+  let retreatInProgress = false;
+  let lastRetreatCompletedAt = 0;
 
   let preSettlementKeySnapshot = null;
 
@@ -564,7 +720,6 @@
   let lastResultCheckAt = 0;
   let resultDelayTimer = null;
   let pendingResultUntil = 0;
-  let returnTownCount = 0;
   let lastReturnTownClickAt = 0;
 
   let townWaitTimer = null;
@@ -578,6 +733,12 @@
 
   let mainLoopTimer = null;
   let currentScanIntervalMs = 0;
+
+  const getDungeonScanIntervalMs = () =>
+    safeThrottleEnabled ? DUNGEON_SAFE_THROTTLE_INTERVAL_MS : DUNGEON_SCAN_INTERVAL_MS;
+
+  const getResultCheckIntervalMs = () =>
+    safeThrottleEnabled ? RESULT_SAFE_THROTTLE_INTERVAL_MS : RESULT_CHECK_INTERVAL_MS;
 
   const normalizeText = (str) =>
     (str || '')
@@ -597,6 +758,12 @@
   };
 
   const isHighestFloorMode = () => floorSelection === FLOOR_MODE_HIGHEST;
+
+  const getStartFloorNumber = () => {
+    if (isHighestFloorMode()) return null;
+    const num = Number(floorSelection);
+    return Number.isFinite(num) ? num : DEFAULT_FLOOR;
+  };
 
   const getTargetFloorLabel = () =>
     isHighestFloorMode() ? '當前最高層' : `第 ${Number(floorSelection) || DEFAULT_FLOOR} 層起`;
@@ -642,6 +809,7 @@
 
   const isRenderedOnScreen = (el) => {
     if (!el || !(el instanceof Element)) return false;
+    if (el.hidden || el.closest('[hidden]')) return false;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 4 || rect.height <= 4) return false;
     const style = window.getComputedStyle(el);
@@ -918,6 +1086,125 @@
     pendingResultUntil = 0;
   };
 
+  const clearRetreatSequence = () => {
+    if (retreatStepTimer !== null) {
+      clearTimeout(retreatStepTimer);
+      retreatStepTimer = null;
+    }
+    retreatInProgress = false;
+  };
+
+  const findPauseButton = () => {
+    const byId = document.getElementById(PAUSE_BTN_ID);
+    if (byId && isRenderedOnScreen(byId) && !byId.disabled) {
+      return byId;
+    }
+    return findRenderedMatch(
+      (text, el) => !el.closest('#pause-dialog') && text.includes('暫停'),
+      'button, [role="button"]'
+    );
+  };
+
+  const findRetreatButton = () => {
+    const byId = document.getElementById(RETREAT_BTN_ID);
+    if (byId && isRenderedOnScreen(byId) && !byId.disabled) {
+      return byId;
+    }
+    const targetNorm = normalizeText(RETREAT_BTN_TEXT);
+    return findRenderedMatch((text) => text.includes(targetNorm), 'button, [role="button"]');
+  };
+
+  const isPauseDialogOpen = () => {
+    const dlg = document.getElementById('pause-dialog');
+    if (!dlg) return false;
+    return dlg.open === true || isRenderedOnScreen(dlg);
+  };
+
+  // 打完指定層數（進入 retreatTargetFloor + 1 層時）執行：暫停 -> 撤離並結算獎勵
+  const triggerRetreatSequence = (currentFloor) => {
+    const now = Date.now();
+    if (retreatInProgress || now - lastRetreatCompletedAt < RETREAT_COOLDOWN_MS) {
+      return;
+    }
+
+    retreatInProgress = true;
+    origLog(`[撤離] 已進入第 ${currentFloor} 層（完成第 ${retreatTargetFloor} 層），準備暫停並撤離`);
+
+    if (preSettlementKeySnapshot === null) {
+      preSettlementKeySnapshot = {
+        spaceEnabled,
+        arrowEnabled
+      };
+    }
+    spaceEnabled = false;
+    arrowEnabled = false;
+    if (spaceRunning) stopSpaceHold();
+    if (arrowRunning) stopArrowLoop();
+    renderButtons(isInTown());
+    updateStatus();
+
+    const stepClickRetreat = (attempt = 0) => {
+      if (!autoRetreatEnabled || isHighestFloorMode()) {
+        clearRetreatSequence();
+        updateStatus();
+        return;
+      }
+
+      const retreatBtn = findRetreatButton();
+      if (retreatBtn) {
+        dispatchFullClick(retreatBtn);
+        lastRetreatCompletedAt = Date.now();
+        replayCount += 1;
+        origLog(`[撤離] 已點擊「${RETREAT_BTN_TEXT}」（累計再戰：${replayCount} 次）`);
+        clearRetreatSequence();
+        updateStatus();
+        return;
+      }
+
+      if (!isPauseDialogOpen()) {
+        const pauseBtn = findPauseButton();
+        if (pauseBtn) {
+          dispatchFullClick(pauseBtn);
+        }
+      }
+
+      if (attempt < 10) {
+        retreatStepTimer = setTimeout(() => stepClickRetreat(attempt + 1), RETREAT_STEP_INTERVAL_MS);
+      } else {
+        origWarn('[撤離] 等待「撤離並結算獎勵」逾時，重置流程');
+        clearRetreatSequence();
+        updateStatus();
+      }
+    };
+
+    if (!isPauseDialogOpen()) {
+      const pauseBtn = findPauseButton();
+      if (pauseBtn) {
+        dispatchFullClick(pauseBtn);
+      }
+    }
+
+    retreatStepTimer = setTimeout(() => stepClickRetreat(0), RETREAT_STEP_INTERVAL_MS);
+  };
+
+  const checkFloorRetreatCondition = () => {
+    if (!autoRetreatEnabled || isHighestFloorMode() || isInTown() || retreatInProgress) {
+      return;
+    }
+    const startFloor = getStartFloorNumber();
+    if (startFloor !== null && retreatTargetFloor < startFloor) {
+      return;
+    }
+
+    const currentFloor = parseCurrentFloorNumber();
+    if (currentFloor === null) return;
+
+    // 打完第 N 層（即進入第 N + 1 層時）觸發撤離
+    if (currentFloor >= retreatTargetFloor + 1) {
+      triggerRetreatSequence(currentFloor);
+    }
+  };
+
   const findSettlementButtons = () => {
     const replayNorm = normalizeText(REPLAY_TARGET_TEXT);
     const returnTownNorm = normalizeText(RETURN_TOWN_TEXT);
@@ -993,7 +1280,7 @@
       if (autoReturnTownEnabled && targetBtn) {
         lastReturnTownClickAt = clickNow;
         dispatchFullClick(targetBtn);
-        returnTownCount += 1;
+        replayCount += 1;
       }
       updateStatus();
     }, RESULT_CLICK_DELAY_MS);
@@ -1007,7 +1294,8 @@
   };
 
   const checkSettlementScreen = (now = Date.now()) => {
-    if (now - lastResultCheckAt < RESULT_CHECK_INTERVAL_MS) {
+    const checkInterval = getResultCheckIntervalMs();
+    if (now - lastResultCheckAt < checkInterval) {
       return;
     }
     lastResultCheckAt = now;
@@ -1157,7 +1445,7 @@
   };
 
   const ensureScanLoopSpeed = (inTown) => {
-    const desiredMs = inTown ? TOWN_SCAN_INTERVAL_MS : DUNGEON_SCAN_INTERVAL_MS;
+    const desiredMs = inTown ? TOWN_SCAN_INTERVAL_MS : getDungeonScanIntervalMs();
     if (mainLoopTimer !== null && currentScanIntervalMs === desiredMs) {
       return;
     }
@@ -1185,6 +1473,7 @@
     }
 
     clearResultPending();
+    clearRetreatSequence();
     syncKeyOutputs(true);
 
     if (!townAutoPref) {
@@ -1213,6 +1502,7 @@
     stepTownAutomation();
 
     if (!isInTown()) {
+      checkFloorRetreatCondition();
       checkSettlementScreen(Date.now());
     }
   };
@@ -1229,13 +1519,13 @@
     'color: #f3f4f6',
     'border: 1px solid rgba(255, 255, 255, 0.16)',
     'border-radius: 10px',
-    'padding: 9px 10px',
+    'padding: 10px 11px',
     'font-family: system-ui, -apple-system, sans-serif',
     'font-size: 12px',
     'box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35)',
     'user-select: none',
-    'min-width: 210px',
-    'max-width: 226px'
+    'min-width: 230px',
+    'max-width: 248px'
   ].join(';');
 
   const header = document.createElement('div');
@@ -1244,29 +1534,31 @@
     'align-items: center',
     'justify-content: space-between',
     'gap: 6px',
-    'margin-bottom: 7px',
+    'min-height: 46px',
+    'padding: 4px 2px',
+    'margin-bottom: 8px',
     'cursor: grab',
     'touch-action: none'
   ].join(';');
 
   const title = document.createElement('span');
-  title.textContent = '⠿ 目迷目迷目艮-輔助工具';
-  title.style.cssText = 'font-weight: 600; font-size: 24px;';
+  title.textContent = '⠿ 目迷目迷目艮';
+  title.style.cssText = 'font-weight: 700; font-size: 20pt; line-height: 1.1; white-space: nowrap;';
 
   const controls = document.createElement('div');
-  controls.style.cssText = 'display:flex;align-items:center;gap:2px;';
+  controls.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;';
 
   const minimizeBtn = document.createElement('button');
   minimizeBtn.textContent = '—';
   minimizeBtn.title = '收合/展開';
   minimizeBtn.style.cssText =
-    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:14px;line-height:1;padding:0 4px;';
+    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:20pt;line-height:1;padding:2px 6px;';
 
   const closeBtn = document.createElement('button');
   closeBtn.textContent = '✕';
   closeBtn.title = '停止所有功能、還原碼表並移除';
   closeBtn.style.cssText =
-    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:13px;line-height:1;padding:0 4px;';
+    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:20pt;line-height:1;padding:2px 6px;';
 
   controls.append(minimizeBtn, closeBtn);
   header.append(title, controls);
@@ -1281,6 +1573,7 @@
     target === durationInput ||
     target === spaceIntervalInput ||
     target === floorSelect ||
+    target === retreatFloorSelect ||
     target === speedSelect ||
     target === erudaBtn ||
     target === blackScreenBtn;
@@ -1446,14 +1739,90 @@
     floorSelect.appendChild(opt);
   }
 
+  floorRow.append(floorLabel, floorSelect);
+
+  // --- 指定層數撤離區塊（1~301 下拉框，不可低於起始層數；選「當前最高層」時禁用） ---
+  const retreatToggleBtn = document.createElement('button');
+  retreatToggleBtn.style.cssText = btnStyle;
+
+  const retreatFloorRow = document.createElement('div');
+  retreatFloorRow.style.cssText = settingRowStyle;
+
+  const retreatFloorLabel = document.createElement('label');
+  retreatFloorLabel.textContent = '打完撤離層：';
+  retreatFloorLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; flex-shrink: 0;';
+
+  const retreatFloorSelect = document.createElement('select');
+  retreatFloorSelect.style.cssText = selectStyle;
+
+  for (let f = FLOOR_MIN; f <= FLOOR_MAX; f += 1) {
+    const opt = document.createElement('option');
+    opt.value = String(f);
+    opt.textContent = `打完第 ${f} 層`;
+    if (f === DEFAULT_RETREAT_TARGET_FLOOR) {
+      opt.selected = true;
+    }
+    retreatFloorSelect.appendChild(opt);
+  }
+
+  retreatFloorRow.append(retreatFloorLabel, retreatFloorSelect);
+
+  const syncRetreatOptionsWithStartFloor = () => {
+    const highestMode = isHighestFloorMode();
+    if (highestMode) {
+      autoRetreatEnabled = false;
+      clearRetreatSequence();
+      retreatToggleBtn.disabled = true;
+      retreatFloorSelect.disabled = true;
+      retreatFloorSelect.style.opacity = '0.5';
+      retreatFloorSelect.style.cursor = 'not-allowed';
+      return;
+    }
+
+    retreatToggleBtn.disabled = false;
+    retreatFloorSelect.disabled = false;
+    retreatFloorSelect.style.opacity = '1';
+    retreatFloorSelect.style.cursor = 'pointer';
+
+    const minAllowed = getStartFloorNumber() || FLOOR_MIN;
+    Array.from(retreatFloorSelect.options).forEach((opt) => {
+      const val = Number(opt.value);
+      opt.disabled = val < minAllowed;
+    });
+
+    if (retreatTargetFloor < minAllowed) {
+      retreatTargetFloor = minAllowed;
+      retreatFloorSelect.value = String(minAllowed);
+    }
+  };
+
   floorSelect.addEventListener('change', () => {
     floorSelection = floorSelect.value || String(DEFAULT_FLOOR);
     clickedFloorInTown = false;
     clearHighestFloorDelay();
+    syncRetreatOptionsWithStartFloor();
+    renderButtons(isInTown());
     updateStatus();
   });
 
-  floorRow.append(floorLabel, floorSelect);
+  retreatFloorSelect.addEventListener('change', () => {
+    const minAllowed = getStartFloorNumber() || FLOOR_MIN;
+    const chosen = Number(retreatFloorSelect.value) || minAllowed;
+    retreatTargetFloor = Math.max(minAllowed, chosen);
+    retreatFloorSelect.value = String(retreatTargetFloor);
+    renderButtons(isInTown());
+    updateStatus();
+  });
+
+  retreatToggleBtn.addEventListener('click', () => {
+    if (retreatToggleBtn.disabled || isHighestFloorMode()) return;
+    autoRetreatEnabled = !autoRetreatEnabled;
+    if (!autoRetreatEnabled) {
+      clearRetreatSequence();
+    }
+    renderButtons(isInTown());
+    updateStatus();
+  });
 
   // --- 空白鍵與方向鍵區塊 ---
   const spaceBtn = document.createElement('button');
@@ -1471,7 +1840,7 @@
   spaceIntervalInput.min = String(MIN_SPACE_INTERVAL_MS);
   spaceIntervalInput.step = '50';
   spaceIntervalInput.value = String(spaceIntervalMs);
-  spaceIntervalInput.title = '最低 100 毫秒，預設 500 毫秒';
+  spaceIntervalInput.title = '最低 100 毫秒，預設 2000 毫秒';
   spaceIntervalInput.style.cssText = numberInputStyle;
 
   spaceIntervalRow.append(spaceIntervalLabel, spaceIntervalInput);
@@ -1619,7 +1988,9 @@
 
   const updateStatus = () => {
     const inTown = isInTown();
-    let locText = '副本（10s 節能）';
+    const scanSec = Math.round(getDungeonScanIntervalMs() / 1000);
+    const checkSec = Math.round(getResultCheckIntervalMs() / 1000);
+    let locText = `副本（${scanSec}s 節能）`;
     if (inTown) {
       if (townAutoPref && townReadyAt > Date.now()) {
         const remainTownSec = Math.max(0.1, (townReadyAt - Date.now()) / 1000).toFixed(1);
@@ -1639,18 +2010,28 @@
           ? '已禁用'
           : '已關閉';
 
-    let settlementLine = `結算：10s偵測／${RETURN_TOWN_TEXT}`;
+    let settlementLine = `結算：${checkSec}s偵測／${RETURN_TOWN_TEXT}`;
     if (autoReturnTownEnabled && pendingResultUntil > 0) {
       const remainSec = Math.max(0.1, (pendingResultUntil - Date.now()) / 1000).toFixed(1);
       settlementLine = `結算緩衝：${remainSec}s → 回城`;
     }
 
+    const retreatLine = isHighestFloorMode()
+      ? '撤離：已禁用（最高層模式）'
+      : autoRetreatEnabled
+        ? retreatInProgress
+          ? `撤離：執行中（第 ${retreatTargetFloor} 層後）`
+          : `撤離：打完第 ${retreatTargetFloor} 層（進 ${retreatTargetFloor + 1} 層）`
+        : '撤離：已關閉';
+
     statusText.textContent =
       `位置：${locText}\n` +
       `層數：${getTargetFloorLabel()}\n` +
-      `空白：${spaceIntervalMs}ms｜\n` +
+      `${retreatLine}\n` +
+      `空白：${spaceIntervalMs}ms\n` +
       `方向：${arrowDisplay} (${stepHoldMs}ms)\n` +
-      `${settlementLine}｜回城：${returnTownCount}次`;
+      `${settlementLine}\n` +
+      `再戰次數：${replayCount}次`;
   };
 
   const renderButtons = (inTown = isInTown()) => {
@@ -1662,6 +2043,24 @@
       townBtn.textContent = '自動進塔：已關閉';
       townBtn.style.background = '#374151';
       townBtn.style.color = '#e5e7eb';
+    }
+
+    if (isHighestFloorMode()) {
+      retreatToggleBtn.textContent = '指定層撤離：已禁用（最高層）';
+      retreatToggleBtn.style.background = '#1f2937';
+      retreatToggleBtn.style.color = '#6b7280';
+      retreatToggleBtn.style.cursor = 'not-allowed';
+    } else {
+      retreatToggleBtn.style.cursor = 'pointer';
+      if (autoRetreatEnabled) {
+        retreatToggleBtn.textContent = `指定層撤離：打完第 ${retreatTargetFloor} 層（開啟中）`;
+        retreatToggleBtn.style.background = '#db2777';
+        retreatToggleBtn.style.color = '#ffffff';
+      } else {
+        retreatToggleBtn.textContent = `指定層撤離：打完第 ${retreatTargetFloor} 層（已關閉）`;
+        retreatToggleBtn.style.background = '#374151';
+        retreatToggleBtn.style.color = '#e5e7eb';
+      }
     }
 
     spaceBtn.disabled = inTown;
@@ -1766,7 +2165,7 @@
   minimizeBtn.addEventListener('click', () => {
     collapsed = !collapsed;
     body.style.display = collapsed ? 'none' : 'flex';
-    header.style.marginBottom = collapsed ? '0' : '7px';
+    header.style.marginBottom = collapsed ? '0' : '8px';
     minimizeBtn.textContent = collapsed ? '+' : '—';
   });
 
@@ -1775,12 +2174,16 @@
     spaceEnabled = false;
     arrowEnabled = false;
     autoReturnTownEnabled = false;
+    autoRetreatEnabled = false;
     blackScreenEnabled = false;
+    safeThrottleEnabled = false;
+    blackLogsDirty = false;
     preSettlementKeySnapshot = null;
     speedEnabled = false;
     restoreSpeedOriginals();
     clearTownWaitTimer();
     clearResultPending();
+    clearRetreatSequence();
     stopSpaceHold();
     stopArrowLoop();
     destroyErudaConsole();
@@ -1824,6 +2227,8 @@
     speedRow,
     townBtn,
     floorRow,
+    retreatToggleBtn,
+    retreatFloorRow,
     spaceBtn,
     spaceIntervalRow,
     arrowBtn,
@@ -1836,6 +2241,7 @@
   panel.append(header, body);
   document.documentElement.appendChild(panel);
 
+  syncRetreatOptionsWithStartFloor();
   renderSpeedState();
   updateSilverRateHud();
   stepTownAutomation();
@@ -1845,5 +2251,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入低耗電整合版輔助控制台（層數偵測已更新為 #hud-wave）');
+  console.log('已載入完整整合版輔助控制台（含指定層數撤離、省電黑畫面與再戰次數統計）');
 })();

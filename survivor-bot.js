@@ -1250,36 +1250,30 @@
 
   const triggerPauseAction = () => {
     const escSpec = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27 };
-    const targets = [
-      window,
-      document,
-      document.documentElement,
-      document.body,
-      document.activeElement,
-      ...Array.from(document.querySelectorAll('canvas'))
-    ].filter(Boolean);
-    const uniqueTargets = [...new Set(targets)];
+    const dispatchTarget =
+      (document.activeElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null) ||
+      document.querySelector('canvas') ||
+      window;
 
-    uniqueTargets.forEach((el) => {
-      ['keydown', 'keypress', 'keyup'].forEach((type) => {
-        try {
-          el.dispatchEvent(
-            new KeyboardEvent(type, {
-              key: escSpec.key,
-              code: escSpec.code,
-              keyCode: escSpec.keyCode,
-              which: escSpec.which,
-              charCode: type === 'keypress' ? escSpec.keyCode : 0,
-              bubbles: true,
-              cancelable: true,
-              composed: true,
-              view: window
-            })
-          );
-        } catch (_) {}
-      });
+    ['keydown', 'keyup'].forEach((type) => {
+      try {
+        dispatchTarget.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: escSpec.key,
+            code: escSpec.code,
+            keyCode: escSpec.keyCode,
+            which: escSpec.which,
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: window
+          })
+        );
+      } catch (_) {}
     });
-    console.log('[撤離] 已發送鍵盤 ESC 觸發暫停面板');
+    console.log('[撤離] 已發送單次鍵盤 ESC 觸發暫停面板');
   };
 
   // 打完指定層數（進入 retreatTargetFloor + 1 層時）執行：暫停 -> 撤離並結算獎勵
@@ -1305,6 +1299,8 @@
     renderButtons(isInTown());
     updateStatus();
 
+    let escSentCount = 0;
+
     const stepClickRetreat = (attempt = 0) => {
       if (!autoRetreatEnabled || isHighestFloorMode()) {
         clearRetreatSequence();
@@ -1323,8 +1319,10 @@
         return;
       }
 
-      if (!isPauseDialogOpen()) {
+      // 若暫停視窗已開，就只等撤離按鈕，不再重複按 ESC 關掉視窗；僅在尚未開啟且嘗試次數有限時補送一次 ESC
+      if (!isPauseDialogOpen() && escSentCount < 2 && attempt % 3 === 0) {
         triggerPauseAction();
+        escSentCount += 1;
       }
 
       if (attempt < 15) {
@@ -1338,6 +1336,7 @@
 
     if (!isPauseDialogOpen()) {
       triggerPauseAction();
+      escSentCount += 1;
     }
 
     retreatStepTimer = setTimeout(() => stepClickRetreat(0), RETREAT_STEP_INTERVAL_MS);

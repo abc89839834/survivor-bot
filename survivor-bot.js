@@ -1,4 +1,4 @@
-// 版本v16
+// 版本v17
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -163,6 +163,90 @@
     Date.now = origDateNow;
     window.setTimeout = origTimeout;
     window.setInterval = origInterval;
+  };
+
+  // --- 省電防休眠（超暗最頂層遮罩 + Screen Wake Lock） ---
+  let dimWakeLockEnabled = false;
+  let wakeLockSentinel = null;
+  let dimWakeMaskEl = null;
+  let btnDimWakeLock = null;
+
+  const ensureDimWakeMask = () => {
+    if (dimWakeMaskEl) return dimWakeMaskEl;
+    const mask = document.createElement('div');
+    mask.id = '__survivor_dim_wake_mask__';
+    mask.style.cssText = [
+      'position: fixed',
+      'inset: 0',
+      'z-index: 2147483647',
+      'background: rgba(0, 0, 0, 0.72)',
+      'pointer-events: none',
+      'display: none',
+      'transition: opacity 0.2s ease'
+    ].join(';');
+    document.documentElement.appendChild(mask);
+    dimWakeMaskEl = mask;
+    return mask;
+  };
+
+  const requestScreenWakeLock = async () => {
+    if (!dimWakeLockEnabled) return;
+    if (!('wakeLock' in navigator) || !navigator.wakeLock?.request) {
+      origWarn('[防休眠] 目前瀏覽器不支援 Screen Wake Lock API，已啟用超暗遮罩');
+      return;
+    }
+    if (wakeLockSentinel && !wakeLockSentinel.released) return;
+    try {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      wakeLockSentinel.addEventListener?.('release', () => {
+        wakeLockSentinel = null;
+      });
+      origLog('[防休眠] 已取得螢幕常亮鎖定（Screen Wake Lock）');
+    } catch (err) {
+      origWarn('[防休眠] 螢幕常亮申請未通過（可能為低電量或非前景分頁）：', err?.message || err);
+    }
+  };
+
+  const releaseScreenWakeLock = async () => {
+    if (!wakeLockSentinel) return;
+    try {
+      await wakeLockSentinel.release();
+    } catch (_) {}
+    wakeLockSentinel = null;
+  };
+
+  const handleWakeVisibilityChange = () => {
+    if (document.visibilityState === 'visible' && dimWakeLockEnabled && blackScreenEnabled) {
+      requestScreenWakeLock();
+    }
+  };
+  document.addEventListener('visibilitychange', handleWakeVisibilityChange);
+
+  const renderDimWakeButton = () => {
+    if (!btnDimWakeLock) return;
+    if (dimWakeLockEnabled) {
+      btnDimWakeLock.textContent = '省電防休眠：開啟中';
+      btnDimWakeLock.style.background = '#059669';
+      btnDimWakeLock.style.borderColor = '#34d399';
+      btnDimWakeLock.style.color = '#ffffff';
+    } else {
+      btnDimWakeLock.textContent = '省電防休眠：已關閉';
+      btnDimWakeLock.style.background = '#1e293b';
+      btnDimWakeLock.style.borderColor = '#334155';
+      btnDimWakeLock.style.color = '#e2e8f0';
+    }
+  };
+
+  const setDimWakeLockEnabled = (enabled) => {
+    dimWakeLockEnabled = Boolean(enabled);
+    const mask = ensureDimWakeMask();
+    mask.style.display = dimWakeLockEnabled ? 'block' : 'none';
+    renderDimWakeButton();
+    if (dimWakeLockEnabled) {
+      requestScreenWakeLock();
+    } else {
+      releaseScreenWakeLock();
+    }
   };
 
   // --- 省電黑畫面與安全降載狀態 ---
@@ -492,8 +576,13 @@
     ].join(';');
 
     overlay.innerHTML = `
-      <div style="border-bottom:1px solid #1e293b;padding-bottom:10px;padding-right:250px;">
-        <div style="font-size:26px;font-weight:800;color:#34d399;line-height:1.2;">省電黑畫面監控中</div>
+      <div style="border-bottom:1px solid #1e293b;padding-bottom:10px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <div style="font-size:24px;font-weight:800;color:#34d399;line-height:1.2;">省電黑畫面監控中</div>
+          <button id="__bs_dim_wake_lock__" style="border:1px solid #334155;border-radius:7px;padding:7px 12px;font-weight:700;cursor:pointer;font-size:14px;white-space:nowrap;flex-shrink:0;">
+            省電防休眠：已關閉
+          </button>
+        </div>
         <div style="font-size:15px;color:#94a3b8;margin-top:4px;line-height:1.35;">每 1 秒更新一次｜主面板浮於最上層｜碼表計時不受影響</div>
         <div style="margin-top:8px;">
           <button id="__bs_safe_throttle__" style="border:1px solid #334155;border-radius:7px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:15px;">
@@ -563,11 +652,17 @@
     elBlackBossPctText = overlay.querySelector('#__bs_boss_pct_text__');
     elBlackLogs = overlay.querySelector('#__bs_logs__');
     btnSafeThrottle = overlay.querySelector('#__bs_safe_throttle__');
+    btnDimWakeLock = overlay.querySelector('#__bs_dim_wake_lock__');
 
     renderSafeThrottleButton();
+    renderDimWakeButton();
 
     btnSafeThrottle?.addEventListener('click', () => {
       setSafeThrottleEnabled(!safeThrottleEnabled);
+    });
+
+    btnDimWakeLock?.addEventListener('click', () => {
+      setDimWakeLockEnabled(!dimWakeLockEnabled);
     });
 
     overlay.querySelector('#__bs_clear_logs__')?.addEventListener('click', () => {
@@ -975,6 +1070,13 @@
     const centerY = rect.top + rect.height / 2;
     const topEl = document.elementFromPoint(centerX, centerY);
     if (!topEl) return false;
+
+    if (
+      topEl.closest('#__survivor_black_screen__') ||
+      topEl.closest('#__survivor_dim_wake_mask__')
+    ) {
+      return true;
+    }
 
     return el === topEl || el.contains(topEl);
   };
@@ -1798,7 +1900,7 @@
   const panel = document.createElement('div');
   panel.style.cssText = [
     'position: fixed',
-    'top: 12px',
+    'top: 66px',
     'right: 12px',
     'z-index: 2147483647',
     'background: rgba(20, 24, 33, 0.94)',
@@ -2235,6 +2337,9 @@
     if (blackOverlay) {
       blackOverlay.style.display = blackScreenEnabled ? 'flex' : 'none';
     }
+    if (!blackScreenEnabled && dimWakeLockEnabled) {
+      setDimWakeLockEnabled(false);
+    }
     renderBlackScreenButton();
     if (blackScreenEnabled) {
       updateBlackScreenStats(Date.now());
@@ -2497,6 +2602,12 @@
     const rateEl = document.querySelector('#hud-silver-per-min');
     if (rateEl) {
       rateEl.remove();
+    }
+    setDimWakeLockEnabled(false);
+    document.removeEventListener('visibilitychange', handleWakeVisibilityChange);
+    if (dimWakeMaskEl) {
+      dimWakeMaskEl.remove();
+      dimWakeMaskEl = null;
     }
     if (blackOverlay) {
       blackOverlay.remove();

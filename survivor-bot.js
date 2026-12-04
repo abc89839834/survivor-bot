@@ -331,6 +331,54 @@
     return `近 1 分鐘：${formatWanSilver(rollingRate)}銀兩/每分鐘`;
   };
 
+  const parseBossInfo = () => {
+    const barEl = document.querySelector('#hud-boss-bar');
+    if (!barEl || !isElementVisible(barEl)) {
+      return { active: false };
+    }
+
+    const nameEl = document.querySelector('#hud-boss-name');
+    const hpTextEl = document.querySelector('#hud-boss-hp-text');
+    const fillEl = document.querySelector('#hud-boss-fill');
+
+    const bossName = (nameEl?.textContent || '').replace(/\s+/g, ' ').trim();
+    const rawHpText = (hpTextEl?.textContent || '').replace(/\s+/g, ' ').trim();
+
+    let curHp = null;
+    let maxHp = null;
+    const hpMatch = rawHpText.match(/([\d,]+)\s*\/\s*([\d,]+)/);
+    if (hpMatch) {
+      curHp = parseInt(hpMatch[1].replace(/,/g, ''), 10);
+      maxHp = parseInt(hpMatch[2].replace(/,/g, ''), 10);
+    }
+
+    let pctInt = 0;
+    const inlineWidth = (fillEl?.style?.width || '').trim();
+    const widthMatch = inlineWidth.match(/([\d.]+)\s*%/);
+    if (widthMatch) {
+      const rawPct = parseFloat(widthMatch[1]);
+      if (Number.isFinite(rawPct)) {
+        pctInt = Math.max(0, Math.min(100, Math.round(rawPct)));
+      }
+    } else if (curHp !== null && maxHp !== null && maxHp > 0) {
+      pctInt = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
+    }
+
+    if (!bossName && curHp === null && maxHp === null) {
+      return { active: false };
+    }
+
+    const curFormatted = curHp !== null && Number.isFinite(curHp) ? formatWanSilver(curHp) : '0';
+    const maxFormatted = maxHp !== null && Number.isFinite(maxHp) ? formatWanSilver(maxHp) : '0';
+
+    return {
+      active: true,
+      name: bossName || 'BOSS',
+      hpPairText: `${curFormatted}/${maxFormatted}`,
+      percentInt: pctInt
+    };
+  };
+
   let blackOverlay = null;
   let elBlackTimer = null;
   let elBlackReplayCount = null;
@@ -339,6 +387,11 @@
   let elBlackFloorLine1 = null;
   let elBlackFloorLine2 = null;
   let elBlackFloorLine3 = null;
+  let elBlackBossName = null;
+  let elBlackBossBarRow = null;
+  let elBlackBossFill = null;
+  let elBlackBossHpText = null;
+  let elBlackBossPctText = null;
   let elBlackLogs = null;
   let btnSafeThrottle = null;
 
@@ -473,6 +526,18 @@
         <div id="__bs_floor_line3__" style="font-size:14px;font-weight:600;color:#38bdf8;margin-top:2px;min-height:18px;"></div>
       </div>
 
+      <div id="__bs_boss_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 14px;">
+        <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">首領狀態</div>
+        <div id="__bs_boss_name__" style="font-size:15px;font-weight:700;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">當前無BOSS</div>
+        <div id="__bs_boss_bar_row__" style="display:none;align-items:center;gap:8px;margin-top:7px;">
+          <div style="position:relative;flex:1;height:20px;background:#18121a;border:1px solid #3f2229;border-radius:999px;overflow:hidden;">
+            <div id="__bs_boss_fill__" style="height:100%;width:0%;background:linear-gradient(90deg,#dc2626,#ef4444);transition:width 0.25s ease;"></div>
+            <span id="__bs_boss_hp_text__" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#ffffff;text-shadow:0 1px 2px rgba(0,0,0,0.85);white-space:nowrap;padding:0 8px;"></span>
+          </div>
+          <span id="__bs_boss_pct_text__" style="min-width:42px;text-align:right;font-size:13px;font-weight:700;color:#f87171;white-space:nowrap;">0%</span>
+        </div>
+      </div>
+
       <div style="flex:1;min-height:0;display:flex;flex-direction:column;background:#090d16;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
           <span style="font-size:12px;color:#94a3b8;">Console 狀態紀錄</span>
@@ -490,6 +555,11 @@
     elBlackFloorLine1 = overlay.querySelector('#__bs_floor_line1__');
     elBlackFloorLine2 = overlay.querySelector('#__bs_floor_line2__');
     elBlackFloorLine3 = overlay.querySelector('#__bs_floor_line3__');
+    elBlackBossName = overlay.querySelector('#__bs_boss_name__');
+    elBlackBossBarRow = overlay.querySelector('#__bs_boss_bar_row__');
+    elBlackBossFill = overlay.querySelector('#__bs_boss_fill__');
+    elBlackBossHpText = overlay.querySelector('#__bs_boss_hp_text__');
+    elBlackBossPctText = overlay.querySelector('#__bs_boss_pct_text__');
     elBlackLogs = overlay.querySelector('#__bs_logs__');
     btnSafeThrottle = overlay.querySelector('#__bs_safe_throttle__');
 
@@ -529,6 +599,28 @@
     if (elBlackFloorLine3) {
       elBlackFloorLine3.textContent = floorLines.line3;
       elBlackFloorLine3.style.display = floorLines.line3 ? 'block' : 'none';
+    }
+
+    const bossInfo = parseBossInfo();
+    if (elBlackBossName && elBlackBossBarRow) {
+      if (!bossInfo.active) {
+        elBlackBossName.textContent = '當前無BOSS';
+        elBlackBossName.style.color = '#94a3b8';
+        elBlackBossBarRow.style.display = 'none';
+      } else {
+        elBlackBossName.textContent = bossInfo.name;
+        elBlackBossName.style.color = '#fca5a5';
+        elBlackBossBarRow.style.display = 'flex';
+        if (elBlackBossFill) {
+          elBlackBossFill.style.width = `${bossInfo.percentInt}%`;
+        }
+        if (elBlackBossHpText) {
+          elBlackBossHpText.textContent = bossInfo.hpPairText;
+        }
+        if (elBlackBossPctText) {
+          elBlackBossPctText.textContent = `${bossInfo.percentInt}%`;
+        }
+      }
     }
 
     if (safeThrottleEnabled && blackLogsDirty) {

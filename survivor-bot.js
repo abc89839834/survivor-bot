@@ -1,3 +1,4 @@
+// 版本v15
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -453,7 +454,7 @@
       btnSafeThrottle.style.background = '#0284c7';
       btnSafeThrottle.style.color = '#ffffff';
     } else {
-      btnSafeThrottle.textContent = '安全降載：已關閉（標準節能）';
+      btnSafeThrottle.textContent = '安全降載：已關閉（20s掃描＋批次日誌）';
       btnSafeThrottle.style.background = '#1e293b';
       btnSafeThrottle.style.color = '#e2e8f0';
     }
@@ -491,59 +492,59 @@
     ].join(';');
 
     overlay.innerHTML = `
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-bottom:1px solid #1e293b;padding-bottom:10px;padding-right:250px;">
-        <div>
-          <div style="font-size:17px;font-weight:700;color:#34d399;">省電黑畫面監控中</div>
-          <div style="font-size:12px;color:#94a3b8;margin-top:2px;">每 1 秒更新一次｜主面板浮於最上層｜碼表計時不受影響</div>
-        </div>
-        <button id="__bs_safe_throttle__" style="border:1px solid #334155;border-radius:6px;padding:7px 12px;font-weight:700;cursor:pointer;font-size:12px;">
-          安全降載：已關閉（標準節能）
-        </button>
-      </div>
-
-      <div style="display:grid;grid-template-columns:minmax(108px, 0.72fr) minmax(100px, 0.68fr) minmax(175px, 1.15fr);gap:8px;">
-        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:8px 10px;">
-          <div style="font-size:11px;color:#94a3b8;">遊戲時間（碼錶）</div>
-          <div id="__bs_timer__" style="font-size:16px;font-weight:700;color:#f8fafc;margin-top:4px;white-space:nowrap;">未在戰鬥中</div>
-        </div>
-
-        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:8px 10px;">
-          <div style="font-size:11px;color:#94a3b8;">再戰次數</div>
-          <div id="__bs_replay_count__" style="font-size:18px;font-weight:700;color:#34d399;margin-top:4px;">0 次</div>
-        </div>
-
-        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:8px 10px;">
-          <div style="font-size:11px;color:#94a3b8;">銀兩/每分鐘</div>
-          <div id="__bs_silver_overall__" style="font-size:17px;font-weight:700;color:#fbbf24;margin-top:4px;">0銀兩/每分鐘</div>
-          <div id="__bs_silver_rolling__" style="font-size:11px;color:#38bdf8;margin-top:3px;">近 1 分鐘：0銀兩/每分鐘</div>
+      <div style="border-bottom:1px solid #1e293b;padding-bottom:10px;padding-right:250px;">
+        <div style="font-size:20px;font-weight:700;color:#34d399;">省電黑畫面監控中</div>
+        <div style="font-size:13px;color:#94a3b8;margin-top:3px;">每 1 秒更新一次｜主面板浮於最上層｜碼表計時不受影響</div>
+        <div style="margin-top:8px;">
+          <button id="__bs_safe_throttle__" style="border:1px solid #334155;border-radius:6px;padding:7px 12px;font-weight:700;cursor:pointer;font-size:13px;">
+            安全降載：已關閉（20s掃描＋批次日誌）
+          </button>
         </div>
       </div>
 
-      <div style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:12px 14px;">
-        <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">當前層數</div>
-        <div id="__bs_floor_line1__" style="font-size:17px;font-weight:700;color:#c084fc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">無層數資訊</div>
-        <div id="__bs_floor_line2__" style="font-size:14px;font-weight:600;color:#e2e8f0;margin-top:4px;min-height:18px;"></div>
-        <div id="__bs_floor_line3__" style="font-size:14px;font-weight:600;color:#38bdf8;margin-top:2px;min-height:18px;"></div>
+      <div style="display:grid;grid-template-columns:minmax(112px, 0.72fr) minmax(104px, 0.68fr) minmax(185px, 1.15fr);gap:10px;">
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:9px;padding:10px 12px;">
+          <div style="font-size:12px;color:#94a3b8;">遊戲時間（碼錶）</div>
+          <div id="__bs_timer__" style="font-size:19px;font-weight:700;color:#f8fafc;margin-top:5px;white-space:nowrap;">未在戰鬥中</div>
+        </div>
+
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:9px;padding:10px 12px;">
+          <div style="font-size:12px;color:#94a3b8;">再戰次數</div>
+          <div id="__bs_replay_count__" style="font-size:21px;font-weight:700;color:#34d399;margin-top:5px;">0 次</div>
+        </div>
+
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:9px;padding:10px 12px;">
+          <div style="font-size:12px;color:#94a3b8;">銀兩/每分鐘</div>
+          <div id="__bs_silver_overall__" style="font-size:19px;font-weight:700;color:#fbbf24;margin-top:5px;">0銀兩/每分鐘</div>
+          <div id="__bs_silver_rolling__" style="font-size:12px;color:#38bdf8;margin-top:4px;">近 1 分鐘：0銀兩/每分鐘</div>
+        </div>
       </div>
 
-      <div id="__bs_boss_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:8px;padding:10px 14px;">
-        <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">首領狀態</div>
-        <div id="__bs_boss_name__" style="font-size:15px;font-weight:700;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">當前無BOSS</div>
-        <div id="__bs_boss_bar_row__" style="display:none;align-items:center;gap:8px;margin-top:7px;">
-          <div style="position:relative;flex:1;height:20px;background:#18121a;border:1px solid #3f2229;border-radius:999px;overflow:hidden;">
+      <div style="background:#0f172a;border:1px solid #1e293b;border-radius:9px;padding:14px 16px;">
+        <div style="font-size:12px;color:#94a3b8;margin-bottom:5px;">當前層數</div>
+        <div id="__bs_floor_line1__" style="font-size:20px;font-weight:700;color:#c084fc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">無層數資訊</div>
+        <div id="__bs_floor_line2__" style="font-size:16px;font-weight:600;color:#e2e8f0;margin-top:5px;min-height:20px;"></div>
+        <div id="__bs_floor_line3__" style="font-size:16px;font-weight:600;color:#38bdf8;margin-top:3px;min-height:20px;"></div>
+      </div>
+
+      <div id="__bs_boss_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:9px;padding:12px 16px;">
+        <div style="font-size:12px;color:#94a3b8;margin-bottom:5px;">首領狀態</div>
+        <div id="__bs_boss_name__" style="font-size:18px;font-weight:700;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">當前無BOSS</div>
+        <div id="__bs_boss_bar_row__" style="display:none;align-items:center;gap:10px;margin-top:9px;">
+          <div style="position:relative;flex:1;height:26px;background:#18121a;border:1px solid #3f2229;border-radius:999px;overflow:hidden;">
             <div id="__bs_boss_fill__" style="height:100%;width:0%;background:linear-gradient(90deg,#dc2626,#ef4444);transition:width 0.25s ease;"></div>
-            <span id="__bs_boss_hp_text__" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#ffffff;text-shadow:0 1px 2px rgba(0,0,0,0.85);white-space:nowrap;padding:0 8px;"></span>
+            <span id="__bs_boss_hp_text__" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:#ffffff;text-shadow:0 1px 2px rgba(0,0,0,0.85);white-space:nowrap;padding:0 10px;"></span>
           </div>
-          <span id="__bs_boss_pct_text__" style="min-width:42px;text-align:right;font-size:13px;font-weight:700;color:#f87171;white-space:nowrap;">0%</span>
+          <span id="__bs_boss_pct_text__" style="min-width:48px;text-align:right;font-size:16px;font-weight:700;color:#f87171;white-space:nowrap;">0%</span>
         </div>
       </div>
 
-      <div style="flex:1;min-height:0;display:flex;flex-direction:column;background:#090d16;border:1px solid #1e293b;border-radius:8px;padding:10px 12px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+      <div style="flex:0 1 118px;min-height:76px;max-height:118px;display:flex;flex-direction:column;background:#090d16;border:1px solid #1e293b;border-radius:9px;padding:8px 12px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;flex-shrink:0;">
           <span style="font-size:12px;color:#94a3b8;">Console 狀態紀錄</span>
-          <button id="__bs_clear_logs__" style="background:#1e293b;color:#e2e8f0;border:none;border-radius:4px;padding:4px 8px;font-size:11px;cursor:pointer;">清除紀錄</button>
+          <button id="__bs_clear_logs__" style="background:#1e293b;color:#e2e8f0;border:none;border-radius:4px;padding:3px 8px;font-size:11px;cursor:pointer;">清除紀錄</button>
         </div>
-        <div id="__bs_logs__" style="flex:1;overflow-y:auto;font-size:12px;line-height:1.5;white-space:pre-wrap;word-break:break-all;"></div>
+        <div id="__bs_logs__" style="flex:1;min-height:0;overflow-y:auto;font-size:11px;line-height:1.4;white-space:pre-wrap;word-break:break-all;"></div>
       </div>
     `;
 

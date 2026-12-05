@@ -1,4 +1,4 @@
-// 版本v18
+// 版本v17
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -393,17 +393,13 @@
         ? Math.floor((silver / seconds) * 60)
         : 0;
 
-    if (silver === null || Number.isNaN(silver) || typeof seconds !== 'number' || seconds <= 0) {
-      if (silverHistory.length > 0) silverHistory.length = 0;
+    if (silver === null || Number.isNaN(silver)) {
       return '近 1 分鐘：0銀兩/每分鐘';
     }
 
     silverHistory.push({ ts: nowMs, silver });
     const windowStart = nowMs - 60000;
     while (silverHistory.length > 0 && silverHistory[0].ts < windowStart) {
-      silverHistory.shift();
-    }
-    while (silverHistory.length > 70) {
       silverHistory.shift();
     }
 
@@ -508,13 +504,12 @@
         }
       })
       .join(' ');
-    const safeMsg = msg.length > 320 ? `${msg.slice(0, 320)}...` : msg;
     const timeStr = new Date().toLocaleTimeString('zh-TW', { hour12: false });
-    blackScreenLogs.push({ timeStr, type, msg: safeMsg });
-    while (blackScreenLogs.length > 40) blackScreenLogs.shift();
+    blackScreenLogs.push({ timeStr, type, msg });
+    if (blackScreenLogs.length > 80) blackScreenLogs.shift();
     blackLogsDirty = true;
 
-    // 僅在黑畫面開啟且未啟用安全降載時即時更新 DOM；安全降載時改由 1 秒週期批次更新
+    // 安全降載開啟時改由 1 秒週期批次更新，避免高頻 log 頻繁重排 DOM
     if (blackScreenEnabled && !safeThrottleEnabled) {
       renderBlackLogs();
     }
@@ -1867,8 +1862,6 @@
 
     clearResultPending();
     clearRetreatSequence();
-    if (silverHistory.length > 0) silverHistory.length = 0;
-    preSettlementKeySnapshot = null;
     syncKeyOutputs(true);
 
     if (!townAutoPref) {
@@ -1891,27 +1884,6 @@
 
     executeTownClickSteps();
   };
-
-  // --- 定期記憶體與狀態清理（每 60 秒執行一次輕量釋放） ---
-  const runPeriodicMemoryCleanup = () => {
-    const now = Date.now();
-    const windowStart = now - 60000;
-    while (silverHistory.length > 0 && silverHistory[0].ts < windowStart) {
-      silverHistory.shift();
-    }
-    if (isInTown()) {
-      if (silverHistory.length > 0) silverHistory.length = 0;
-      preSettlementKeySnapshot = null;
-    }
-    while (blackScreenLogs.length > 40) {
-      blackScreenLogs.shift();
-    }
-    if (!blackScreenEnabled && elBlackLogs && elBlackLogs.childElementCount > 0) {
-      elBlackLogs.textContent = '';
-      blackLogsDirty = true;
-    }
-  };
-  let periodicCleanupTimer = origInterval(runPeriodicMemoryCleanup, 60000);
 
   const runMainLoopTick = () => {
     updateSilverRateHud();
@@ -2615,13 +2587,6 @@
     console.warn = origWarn;
     console.error = origError;
 
-    blackScreenLogs.length = 0;
-    silverHistory.length = 0;
-
-    if (periodicCleanupTimer !== null) {
-      clearInterval(periodicCleanupTimer);
-      periodicCleanupTimer = null;
-    }
     if (mainLoopTimer !== null) {
       clearInterval(mainLoopTimer);
       mainLoopTimer = null;
@@ -2640,8 +2605,6 @@
     }
     setDimWakeLockEnabled(false);
     document.removeEventListener('visibilitychange', handleWakeVisibilityChange);
-    window.removeEventListener('pagehide', handlePageUnloadCleanup);
-    window.removeEventListener('beforeunload', handlePageUnloadCleanup);
     if (dimWakeMaskEl) {
       dimWakeMaskEl.remove();
       dimWakeMaskEl = null;
@@ -2657,17 +2620,6 @@
     delete window.__survivorAutoBotUI;
     delete window.__survivorSpeedUI;
   };
-
-  const handlePageUnloadCleanup = () => {
-    releaseScreenWakeLock();
-    clearTownWaitTimer();
-    clearResultPending();
-    clearRetreatSequence();
-    stopSpaceHold();
-    stopArrowLoop();
-  };
-  window.addEventListener('pagehide', handlePageUnloadCleanup);
-  window.addEventListener('beforeunload', handlePageUnloadCleanup);
 
   closeBtn.addEventListener('click', cleanup);
 

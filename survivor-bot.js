@@ -1,4 +1,4 @@
-// 版本v17
+// 版本v20
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -38,10 +38,10 @@
   };
 
   const MIN_ARROW_HOLD_MS = 500;
-  const DEFAULT_ARROW_HOLD_MS = 1000;
+  const DEFAULT_ARROW_HOLD_MS = 700;
 
   const MIN_SPACE_INTERVAL_MS = 100;
-  const DEFAULT_SPACE_INTERVAL_MS = 2000;
+  const DEFAULT_SPACE_INTERVAL_MS = 1700;
   const KEY_REPEAT_MS = 120;
 
   // 低耗電排程：主城 1000ms、副本與結算偵測預設 10000ms（安全降載時 20000ms）、結算點擊緩衝 2000ms
@@ -256,8 +256,30 @@
   const blackScreenLogs = [];
   const silverHistory = [];
 
-  // 再戰次數（統計「返回揚州主城」及「撤離並結算獎勵」回城次數）
+  // 再戰次數與死亡次數分開統計
   let replayCount = 0;
+  let deathCount = 0;
+
+  // 程式總運行時間（以真實時間 origDateNow 計算，不受碼表變速影響；開始掛機或進入戰鬥後啟動）
+  let totalRunStartAt = null;
+  let accumulatedRunMs = 0;
+
+  const startTotalRunTimerIfNeeded = () => {
+    if (totalRunStartAt === null) {
+      totalRunStartAt = origDateNow();
+    }
+  };
+
+  const getTotalRunDurationText = () => {
+    const elapsedMs =
+      accumulatedRunMs + (totalRunStartAt !== null ? Math.max(0, origDateNow() - totalRunStartAt) : 0);
+    const totalSec = Math.floor(elapsedMs / 1000);
+    const hours = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(hours)}:${pad(mins)}:${pad(secs)}`;
+  };
 
   const isElementVisible = (el) => {
     if (!el) return false;
@@ -393,13 +415,17 @@
         ? Math.floor((silver / seconds) * 60)
         : 0;
 
-    if (silver === null || Number.isNaN(silver)) {
+    if (silver === null || Number.isNaN(silver) || typeof seconds !== 'number' || seconds <= 0) {
+      if (silverHistory.length > 0) silverHistory.length = 0;
       return '近 1 分鐘：0銀兩/每分鐘';
     }
 
     silverHistory.push({ ts: nowMs, silver });
     const windowStart = nowMs - 60000;
     while (silverHistory.length > 0 && silverHistory[0].ts < windowStart) {
+      silverHistory.shift();
+    }
+    while (silverHistory.length > 70) {
       silverHistory.shift();
     }
 
@@ -466,7 +492,9 @@
 
   let blackOverlay = null;
   let elBlackTimer = null;
+  let elBlackTotalRuntime = null;
   let elBlackReplayCount = null;
+  let elBlackDeathCount = null;
   let elBlackSilverOverall = null;
   let elBlackSilverRolling = null;
   let elBlackFloorLine1 = null;
@@ -504,12 +532,13 @@
         }
       })
       .join(' ');
+    const safeMsg = msg.length > 320 ? `${msg.slice(0, 320)}...` : msg;
     const timeStr = new Date().toLocaleTimeString('zh-TW', { hour12: false });
-    blackScreenLogs.push({ timeStr, type, msg });
-    if (blackScreenLogs.length > 80) blackScreenLogs.shift();
+    blackScreenLogs.push({ timeStr, type, msg: safeMsg });
+    while (blackScreenLogs.length > 40) blackScreenLogs.shift();
     blackLogsDirty = true;
 
-    // 安全降載開啟時改由 1 秒週期批次更新，避免高頻 log 頻繁重排 DOM
+    // 僅在黑畫面開啟且未啟用安全降載時即時更新 DOM；安全降載時改由 1 秒週期批次更新
     if (blackScreenEnabled && !safeThrottleEnabled) {
       renderBlackLogs();
     }
@@ -594,12 +623,16 @@
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;">
           <div style="font-size:15px;color:#94a3b8;font-weight:600;">遊戲時間（碼錶）</div>
-          <div id="__bs_timer__" style="font-size:32px;font-weight:800;color:#f8fafc;margin-top:4px;line-height:1.15;white-space:nowrap;">未在戰鬥中</div>
+          <div id="__bs_timer__" style="font-size:30px;font-weight:800;color:#f8fafc;margin-top:4px;line-height:1.15;white-space:nowrap;">未在戰鬥中</div>
+          <div style="font-size:13px;color:#94a3b8;font-weight:600;margin-top:6px;">程式總運行時間</div>
+          <div id="__bs_total_runtime__" style="font-size:20px;font-weight:800;color:#38bdf8;margin-top:2px;line-height:1.15;white-space:nowrap;">00:00:00</div>
         </div>
 
         <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;">
           <div style="font-size:15px;color:#94a3b8;font-weight:600;">再戰次數</div>
-          <div id="__bs_replay_count__" style="font-size:32px;font-weight:800;color:#34d399;margin-top:4px;line-height:1.15;white-space:nowrap;">0 次</div>
+          <div id="__bs_replay_count__" style="font-size:30px;font-weight:800;color:#34d399;margin-top:4px;line-height:1.15;white-space:nowrap;">0 次</div>
+          <div style="font-size:13px;color:#94a3b8;font-weight:600;margin-top:6px;">死亡次數</div>
+          <div id="__bs_death_count__" style="font-size:20px;font-weight:800;color:#f87171;margin-top:2px;line-height:1.15;white-space:nowrap;">0 次</div>
         </div>
       </div>
 
@@ -639,7 +672,9 @@
 
     document.documentElement.appendChild(overlay);
     elBlackTimer = overlay.querySelector('#__bs_timer__');
+    elBlackTotalRuntime = overlay.querySelector('#__bs_total_runtime__');
     elBlackReplayCount = overlay.querySelector('#__bs_replay_count__');
+    elBlackDeathCount = overlay.querySelector('#__bs_death_count__');
     elBlackSilverOverall = overlay.querySelector('#__bs_silver_overall__');
     elBlackSilverRolling = overlay.querySelector('#__bs_silver_rolling__');
     elBlackFloorLine1 = overlay.querySelector('#__bs_floor_line1__');
@@ -679,11 +714,16 @@
     const timerInfo = parseHudTimerInfo();
     const silver = parseHudSilver();
     const floorLines = parseFloorDisplayLines();
-    const overallText = getSilverRateText();
-    const rollingText = getRollingSilverRateText(silver, timerInfo.seconds, nowMs);
+    const inTownNow = isInTown();
+    const overallText = inTownNow ? '0銀兩/每分鐘' : getSilverRateText();
+    const rollingText = inTownNow
+      ? '近 1 分鐘：0銀兩/每分鐘'
+      : getRollingSilverRateText(silver, timerInfo.seconds, nowMs);
 
     if (elBlackTimer) elBlackTimer.textContent = timerInfo.displayText;
+    if (elBlackTotalRuntime) elBlackTotalRuntime.textContent = getTotalRunDurationText();
     if (elBlackReplayCount) elBlackReplayCount.textContent = `${replayCount} 次`;
+    if (elBlackDeathCount) elBlackDeathCount.textContent = `${deathCount} 次`;
     if (elBlackSilverOverall) elBlackSilverOverall.textContent = overallText;
     if (elBlackSilverRolling) elBlackSilverRolling.textContent = rollingText;
 
@@ -737,7 +777,7 @@
           silverEl.parentNode.insertBefore(rateEl, silverEl.nextSibling);
         }
       }
-      const nextText = getSilverRateText();
+      const nextText = isInTown() ? '0銀兩/每分鐘' : getSilverRateText();
       if (rateEl.textContent !== nextText) {
         rateEl.textContent = nextText;
       }
@@ -937,6 +977,8 @@
   let resultDelayTimer = null;
   let pendingResultUntil = 0;
   let lastReturnTownClickAt = 0;
+  let settlementCountedForCurrentRun = false;
+  let retreatTriggeredForCurrentRun = false;
 
   let townWaitTimer = null;
   let townReadyAt = 0;
@@ -1482,6 +1524,7 @@
     }
 
     retreatInProgress = true;
+    retreatTriggeredForCurrentRun = true;
     origLog(`[撤離] 已進入第 ${currentFloor} 層（完成第 ${retreatTargetFloor} 層），準備暫停並撤離`);
 
     if (preSettlementKeySnapshot === null) {
@@ -1592,6 +1635,29 @@
     return null;
   };
 
+  const classifyAndRecordSettlementOutcome = () => {
+    if (settlementCountedForCurrentRun) return;
+    settlementCountedForCurrentRun = true;
+
+    const currentFloor = parseCurrentFloorNumber();
+    const hasValidRetreatTarget = autoRetreatEnabled && !isHighestFloorMode();
+    const reachedTargetFloor =
+      hasValidRetreatTarget &&
+      (retreatTriggeredForCurrentRun ||
+        (currentFloor !== null && currentFloor >= retreatTargetFloor + 1));
+
+    if (reachedTargetFloor) {
+      replayCount += 1;
+      origLog(`[結算統計] 已達指定撤離目標（第 ${retreatTargetFloor} 層），累計再戰次數：${replayCount}`);
+    } else {
+      deathCount += 1;
+      const reason = !hasValidRetreatTarget
+        ? '未開啟指定層撤離或為最高層模式'
+        : `目前層數（${currentFloor ?? '未知'}）未達撤離層（${retreatTargetFloor}）`;
+      origLog(`[結算統計] 判定為死亡（${reason}），累計死亡次數：${deathCount}`);
+    }
+  };
+
   const handleSettlementDetected = (returnTownBtn) => {
     if (preSettlementKeySnapshot === null) {
       preSettlementKeySnapshot = {
@@ -1600,11 +1666,14 @@
       };
     }
 
+    classifyAndRecordSettlementOutcome();
+
     spaceEnabled = false;
     arrowEnabled = false;
     if (spaceRunning) stopSpaceHold();
     if (arrowRunning) stopArrowLoop();
     renderButtons(isInTown());
+    updateStatus();
 
     const now = Date.now();
     if (now - lastReturnTownClickAt < RETURN_TOWN_COOLDOWN_MS) {
@@ -1638,7 +1707,6 @@
       if (autoReturnTownEnabled && targetBtn) {
         lastReturnTownClickAt = clickNow;
         dispatchFullClick(targetBtn);
-        replayCount += 1;
       }
       updateStatus();
     }, RESULT_CLICK_DELAY_MS);
@@ -1849,7 +1917,10 @@
 
     if (!inTown) {
       postLaunchWaitUntil = 0;
+      startTotalRunTimerIfNeeded();
       if (wasInTown) {
+        settlementCountedForCurrentRun = false;
+        retreatTriggeredForCurrentRun = false;
         restoreKeysAfterSettlementIfNeeded();
       }
       wasInTown = false;
@@ -1860,8 +1931,13 @@
       return;
     }
 
+    const justReturnedToTown = !wasInTown;
     clearResultPending();
     clearRetreatSequence();
+    if (silverHistory.length > 0) silverHistory.length = 0;
+    if (justReturnedToTown) {
+      runPeriodicMemoryCleanup();
+    }
     syncKeyOutputs(true);
 
     if (!townAutoPref) {
@@ -1884,6 +1960,26 @@
 
     executeTownClickSteps();
   };
+
+  // --- 定期記憶體與狀態清理（每 60 秒執行一次輕量釋放） ---
+  const runPeriodicMemoryCleanup = () => {
+    const now = Date.now();
+    const windowStart = now - 60000;
+    while (silverHistory.length > 0 && silverHistory[0].ts < windowStart) {
+      silverHistory.shift();
+    }
+    if (isInTown()) {
+      if (silverHistory.length > 0) silverHistory.length = 0;
+    }
+    while (blackScreenLogs.length > 40) {
+      blackScreenLogs.shift();
+    }
+    if (!blackScreenEnabled && elBlackLogs && elBlackLogs.childElementCount > 0) {
+      elBlackLogs.textContent = '';
+      blackLogsDirty = true;
+    }
+  };
+  let periodicCleanupTimer = origInterval(runPeriodicMemoryCleanup, 60000);
 
   const runMainLoopTick = () => {
     updateSilverRateHud();
@@ -2228,7 +2324,7 @@
   spaceIntervalInput.min = String(MIN_SPACE_INTERVAL_MS);
   spaceIntervalInput.step = '50';
   spaceIntervalInput.value = String(spaceIntervalMs);
-  spaceIntervalInput.title = '最低 100 毫秒，預設 2000 毫秒';
+  spaceIntervalInput.title = '最低 100 毫秒，預設 1700 毫秒';
   spaceIntervalInput.style.cssText = numberInputStyle;
 
   spaceIntervalRow.append(spaceIntervalLabel, spaceIntervalInput);
@@ -2278,7 +2374,7 @@
   durationInput.min = String(MIN_ARROW_HOLD_MS);
   durationInput.step = '50';
   durationInput.value = String(stepHoldMs);
-  durationInput.title = '最低 500 毫秒';
+  durationInput.title = '最低 500 毫秒，預設 700 毫秒';
   durationInput.style.cssText = numberInputStyle;
 
   durationRow.append(durationLabel, durationInput);
@@ -2425,7 +2521,7 @@
       `空白：${spaceIntervalMs}ms\n` +
       `方向：${arrowDisplay} (${stepHoldMs}ms)\n` +
       `${settlementLine}\n` +
-      `再戰次數：${replayCount}次`;
+      `再戰：${replayCount}次｜死亡：${deathCount}次`;
   };
 
   const renderButtons = (inTown = isInTown()) => {
@@ -2512,10 +2608,13 @@
     townAutoPref = !townAutoPref;
     if (!townAutoPref) {
       clearTownWaitTimer();
-    } else if (isInTown()) {
-      wasInTown = true;
-      clickedFloorInTown = false;
-      scheduleTownEntryDelay();
+    } else {
+      startTotalRunTimerIfNeeded();
+      if (isInTown()) {
+        wasInTown = true;
+        clickedFloorInTown = false;
+        scheduleTownEntryDelay();
+      }
     }
     stepTownAutomation();
     renderButtons(isInTown());
@@ -2587,6 +2686,15 @@
     console.warn = origWarn;
     console.error = origError;
 
+    blackScreenLogs.length = 0;
+    silverHistory.length = 0;
+    totalRunStartAt = null;
+    accumulatedRunMs = 0;
+
+    if (periodicCleanupTimer !== null) {
+      clearInterval(periodicCleanupTimer);
+      periodicCleanupTimer = null;
+    }
     if (mainLoopTimer !== null) {
       clearInterval(mainLoopTimer);
       mainLoopTimer = null;
@@ -2605,6 +2713,8 @@
     }
     setDimWakeLockEnabled(false);
     document.removeEventListener('visibilitychange', handleWakeVisibilityChange);
+    window.removeEventListener('pagehide', handlePageUnloadCleanup);
+    window.removeEventListener('beforeunload', handlePageUnloadCleanup);
     if (dimWakeMaskEl) {
       dimWakeMaskEl.remove();
       dimWakeMaskEl = null;
@@ -2620,6 +2730,17 @@
     delete window.__survivorAutoBotUI;
     delete window.__survivorSpeedUI;
   };
+
+  const handlePageUnloadCleanup = () => {
+    releaseScreenWakeLock();
+    clearTownWaitTimer();
+    clearResultPending();
+    clearRetreatSequence();
+    stopSpaceHold();
+    stopArrowLoop();
+  };
+  window.addEventListener('pagehide', handlePageUnloadCleanup);
+  window.addEventListener('beforeunload', handlePageUnloadCleanup);
 
   closeBtn.addEventListener('click', cleanup);
 

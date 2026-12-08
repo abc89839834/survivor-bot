@@ -1,4 +1,4 @@
-// 版本v20
+// 版本v21
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -256,9 +256,45 @@
   const blackScreenLogs = [];
   const silverHistory = [];
 
-  // 再戰次數與死亡次數分開統計
+  // 再戰次數、死亡次數、超時次數分開統計
   let replayCount = 0;
   let deathCount = 0;
+  let timeoutCount = 0;
+
+  // 累計總銀兩收入（腳本啟動掛機以來累計賺到的總銀兩）與單次副本銀兩追蹤
+  let totalEarnedSilver = 0;
+  let currentRunPeakSilver = 0;
+  let isTrackingSilverRun = false;
+
+  const trackAndGetSilverStats = (inTownNow) => {
+    const rawSilver = parseHudSilver();
+    if (inTownNow) {
+      if (isTrackingSilverRun && currentRunPeakSilver > 0) {
+        totalEarnedSilver += currentRunPeakSilver;
+        currentRunPeakSilver = 0;
+      }
+      isTrackingSilverRun = false;
+      return {
+        currentRunSilver: 0,
+        totalSilver: totalEarnedSilver
+      };
+    }
+
+    isTrackingSilverRun = true;
+    const validSilver = rawSilver !== null && Number.isFinite(rawSilver) && rawSilver >= 0 ? rawSilver : 0;
+    if (validSilver < currentRunPeakSilver && currentRunPeakSilver > 0) {
+      // 若同場中銀兩重設（例如直接點再戰開始新局），先把上一輪最高值累加入總銀兩
+      totalEarnedSilver += currentRunPeakSilver;
+      currentRunPeakSilver = validSilver;
+    } else if (validSilver > currentRunPeakSilver) {
+      currentRunPeakSilver = validSilver;
+    }
+
+    return {
+      currentRunSilver: currentRunPeakSilver,
+      totalSilver: totalEarnedSilver + currentRunPeakSilver
+    };
+  };
 
   // 程式總運行時間（以真實時間 origDateNow 計算，不受碼表變速影響；開始掛機或進入戰鬥後啟動）
   let totalRunStartAt = null;
@@ -442,6 +478,49 @@
     return `近 1 分鐘：${formatWanSilver(rollingRate)}銀兩/每分鐘`;
   };
 
+  const parsePlayerHpInfo = () => {
+    const hpTextEl = document.querySelector('#hud-hp-text');
+    const hpFillEl = document.querySelector('#hud-hp-fill');
+
+    const rawHpText = (hpTextEl?.textContent || '').replace(/\s+/g, ' ').trim();
+    let curHp = null;
+    let maxHp = null;
+    const hpMatch = rawHpText.match(/([\d,]+)\s*\/\s*([\d,]+)/);
+    if (hpMatch) {
+      curHp = parseInt(hpMatch[1].replace(/,/g, ''), 10);
+      maxHp = parseInt(hpMatch[2].replace(/,/g, ''), 10);
+    }
+
+    let pctInt = null;
+    const inlineWidth = (hpFillEl?.style?.width || '').trim();
+    const widthMatch = inlineWidth.match(/([\d.]+)\s*%/);
+    if (widthMatch) {
+      const rawPct = parseFloat(widthMatch[1]);
+      if (Number.isFinite(rawPct)) {
+        pctInt = Math.max(0, Math.min(100, Math.round(rawPct)));
+      }
+    } else if (curHp !== null && maxHp !== null && maxHp > 0) {
+      pctInt = Math.max(0, Math.min(100, Math.round((curHp / maxHp) * 100)));
+    }
+
+    const available = curHp !== null || maxHp !== null || pctInt !== null;
+    const safePct = pctInt !== null ? pctInt : 0;
+    const hpPairText =
+      curHp !== null && maxHp !== null
+        ? `${curHp} / ${maxHp}`
+        : available
+          ? `${safePct}%`
+          : '未在戰鬥中';
+
+    return {
+      available,
+      curHp,
+      maxHp,
+      percentInt: safePct,
+      hpPairText
+    };
+  };
+
   const parseBossInfo = () => {
     const barEl = document.querySelector('#hud-boss-bar');
     if (!barEl || !isElementVisible(barEl)) {
@@ -495,8 +574,14 @@
   let elBlackTotalRuntime = null;
   let elBlackReplayCount = null;
   let elBlackDeathCount = null;
+  let elBlackTimeoutCount = null;
   let elBlackSilverOverall = null;
   let elBlackSilverRolling = null;
+  let elBlackSilverRun = null;
+  let elBlackSilverTotal = null;
+  let elBlackPlayerOrbLiquid = null;
+  let elBlackPlayerHpText = null;
+  let elBlackPlayerHpPct = null;
   let elBlackFloorLine1 = null;
   let elBlackFloorLine2 = null;
   let elBlackFloorLine3 = null;
@@ -630,16 +715,28 @@
 
         <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;">
           <div style="font-size:15px;color:#94a3b8;font-weight:600;">再戰次數</div>
-          <div id="__bs_replay_count__" style="font-size:30px;font-weight:800;color:#34d399;margin-top:4px;line-height:1.15;white-space:nowrap;">0 次</div>
-          <div style="font-size:13px;color:#94a3b8;font-weight:600;margin-top:6px;">死亡次數</div>
-          <div id="__bs_death_count__" style="font-size:20px;font-weight:800;color:#f87171;margin-top:2px;line-height:1.15;white-space:nowrap;">0 次</div>
+          <div id="__bs_replay_count__" style="font-size:28px;font-weight:800;color:#34d399;margin-top:4px;line-height:1.15;white-space:nowrap;">0 次</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;">
+            <div>
+              <div style="font-size:12px;color:#94a3b8;font-weight:600;">死亡次數</div>
+              <div id="__bs_death_count__" style="font-size:18px;font-weight:800;color:#f87171;margin-top:1px;line-height:1.15;white-space:nowrap;">0 次</div>
+            </div>
+            <div>
+              <div style="font-size:12px;color:#94a3b8;font-weight:600;">超時次數</div>
+              <div id="__bs_timeout_count__" style="font-size:18px;font-weight:800;color:#fbbf24;margin-top:1px;line-height:1.15;white-space:nowrap;">0 次</div>
+            </div>
+          </div>
         </div>
       </div>
 
       <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 16px;">
-        <div style="font-size:15px;color:#94a3b8;font-weight:600;">銀兩/每分鐘</div>
-        <div id="__bs_silver_overall__" style="font-size:30px;font-weight:800;color:#fbbf24;margin-top:4px;line-height:1.2;">0銀兩/每分鐘</div>
-        <div id="__bs_silver_rolling__" style="font-size:18px;font-weight:700;color:#38bdf8;margin-top:4px;line-height:1.25;">近 1 分鐘：0銀兩/每分鐘</div>
+        <div style="font-size:15px;color:#94a3b8;font-weight:600;">銀兩收益統計</div>
+        <div id="__bs_silver_overall__" style="font-size:28px;font-weight:800;color:#fbbf24;margin-top:4px;line-height:1.2;">0銀兩/每分鐘</div>
+        <div id="__bs_silver_rolling__" style="font-size:16px;font-weight:700;color:#38bdf8;margin-top:3px;line-height:1.25;">近 1 分鐘：0銀兩/每分鐘</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid #1e293b;">
+          <div style="font-size:15px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">單次副本：<span id="__bs_silver_run__" style="color:#fde047;">0</span></div>
+          <div style="font-size:15px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">累計總銀兩：<span id="__bs_silver_total__" style="color:#4ade80;">0</span></div>
+        </div>
       </div>
 
       <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 16px;">
@@ -647,6 +744,18 @@
         <div id="__bs_floor_line1__" style="font-size:26px;font-weight:800;color:#c084fc;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">無層數資訊</div>
         <div id="__bs_floor_line2__" style="font-size:22px;font-weight:700;color:#e2e8f0;margin-top:4px;line-height:1.2;min-height:24px;"></div>
         <div id="__bs_floor_line3__" style="font-size:22px;font-weight:700;color:#38bdf8;margin-top:3px;line-height:1.2;min-height:24px;"></div>
+      </div>
+
+      <div id="__bs_player_hp_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:10px 16px;display:flex;align-items:center;justify-content:center;">
+        <div id="__bs_player_orb__" style="position:relative;width:104px;height:104px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #2b0909 0%, #120404 70%, #090202 100%);border:3px solid #7f1d1d;box-shadow:0 0 18px rgba(220,38,38,0.45), inset 0 0 16px rgba(0,0,0,0.95);overflow:hidden;flex-shrink:0;">
+          <div id="__bs_player_orb_liquid__" style="position:absolute;left:0;right:0;bottom:0;height:100%;background:radial-gradient(circle at 38% 24%, #ff4d4d 0%, #dc2626 42%, #7f1d1d 85%, #450a0a 100%);box-shadow:inset 0 6px 14px rgba(255,180,180,0.45), 0 -2px 10px rgba(248,113,113,0.75);transition:height 0.25s ease;"></div>
+          <div style="position:absolute;top:14px;left:22px;width:24px;height:14px;border-radius:50%;background:radial-gradient(circle, rgba(255,255,255,0.65) 0%, rgba(255,255,255,0) 75%);transform:rotate(-22deg);pointer-events:none;"></div>
+          <div style="position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 14px rgba(0,0,0,0.85);pointer-events:none;"></div>
+          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:4px;pointer-events:none;">
+            <span id="__bs_player_hp_pct__" style="font-size:20px;font-weight:900;color:#ffffff;text-shadow:0 1px 3px #000, 0 0 6px #000;line-height:1.1;">100%</span>
+            <span id="__bs_player_hp_text__" style="font-size:11px;font-weight:700;color:#fee2e2;text-shadow:0 1px 2px #000;margin-top:2px;line-height:1.1;white-space:nowrap;">2200 / 2200</span>
+          </div>
+        </div>
       </div>
 
       <div id="__bs_boss_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 16px;">
@@ -675,8 +784,14 @@
     elBlackTotalRuntime = overlay.querySelector('#__bs_total_runtime__');
     elBlackReplayCount = overlay.querySelector('#__bs_replay_count__');
     elBlackDeathCount = overlay.querySelector('#__bs_death_count__');
+    elBlackTimeoutCount = overlay.querySelector('#__bs_timeout_count__');
     elBlackSilverOverall = overlay.querySelector('#__bs_silver_overall__');
     elBlackSilverRolling = overlay.querySelector('#__bs_silver_rolling__');
+    elBlackSilverRun = overlay.querySelector('#__bs_silver_run__');
+    elBlackSilverTotal = overlay.querySelector('#__bs_silver_total__');
+    elBlackPlayerOrbLiquid = overlay.querySelector('#__bs_player_orb_liquid__');
+    elBlackPlayerHpText = overlay.querySelector('#__bs_player_hp_text__');
+    elBlackPlayerHpPct = overlay.querySelector('#__bs_player_hp_pct__');
     elBlackFloorLine1 = overlay.querySelector('#__bs_floor_line1__');
     elBlackFloorLine2 = overlay.querySelector('#__bs_floor_line2__');
     elBlackFloorLine3 = overlay.querySelector('#__bs_floor_line3__');
@@ -715,6 +830,7 @@
     const silver = parseHudSilver();
     const floorLines = parseFloorDisplayLines();
     const inTownNow = isInTown();
+    const silverStats = trackAndGetSilverStats(inTownNow);
     const overallText = inTownNow ? '0銀兩/每分鐘' : getSilverRateText();
     const rollingText = inTownNow
       ? '近 1 分鐘：0銀兩/每分鐘'
@@ -724,8 +840,24 @@
     if (elBlackTotalRuntime) elBlackTotalRuntime.textContent = getTotalRunDurationText();
     if (elBlackReplayCount) elBlackReplayCount.textContent = `${replayCount} 次`;
     if (elBlackDeathCount) elBlackDeathCount.textContent = `${deathCount} 次`;
+    if (elBlackTimeoutCount) elBlackTimeoutCount.textContent = `${timeoutCount} 次`;
     if (elBlackSilverOverall) elBlackSilverOverall.textContent = overallText;
     if (elBlackSilverRolling) elBlackSilverRolling.textContent = rollingText;
+    if (elBlackSilverRun) elBlackSilverRun.textContent = formatWanSilver(silverStats.currentRunSilver);
+    if (elBlackSilverTotal) elBlackSilverTotal.textContent = formatWanSilver(silverStats.totalSilver);
+
+    const playerHp = parsePlayerHpInfo();
+    if (elBlackPlayerOrbLiquid && elBlackPlayerHpPct && elBlackPlayerHpText) {
+      if (!playerHp.available || inTownNow) {
+        elBlackPlayerOrbLiquid.style.height = inTownNow ? '100%' : '0%';
+        elBlackPlayerHpPct.textContent = inTownNow ? '主城' : '--';
+        elBlackPlayerHpText.textContent = inTownNow ? '安全區' : '未在戰鬥中';
+      } else {
+        elBlackPlayerOrbLiquid.style.height = `${playerHp.percentInt}%`;
+        elBlackPlayerHpPct.textContent = `${playerHp.percentInt}%`;
+        elBlackPlayerHpText.textContent = playerHp.hpPairText;
+      }
+    }
 
     if (elBlackFloorLine1) elBlackFloorLine1.textContent = floorLines.line1;
     if (elBlackFloorLine2) {
@@ -783,6 +915,7 @@
       }
     }
 
+    trackAndGetSilverStats(isInTown());
     updateBlackScreenStats(Date.now());
   };
 
@@ -945,6 +1078,7 @@
 
   // --- 掛機機器人狀態（空白鍵與方向鍵預設為未啟用） ---
   let townAutoPref = false;
+  let firstEntryAfterAutoOnPending = false;
   let spaceEnabled = false;
   let arrowEnabled = false;
   let autoReturnTownEnabled = true;
@@ -1639,6 +1773,8 @@
     if (settlementCountedForCurrentRun) return;
     settlementCountedForCurrentRun = true;
 
+    trackAndGetSilverStats(false);
+
     const currentFloor = parseCurrentFloorNumber();
     const hasValidRetreatTarget = autoRetreatEnabled && !isHighestFloorMode();
     const reachedTargetFloor =
@@ -1649,12 +1785,23 @@
     if (reachedTargetFloor) {
       replayCount += 1;
       origLog(`[結算統計] 已達指定撤離目標（第 ${retreatTargetFloor} 層），累計再戰次數：${replayCount}`);
-    } else {
+      return;
+    }
+
+    const playerHp = parsePlayerHpInfo();
+    const isDeadByHp =
+      playerHp.available &&
+      ((playerHp.curHp !== null && playerHp.curHp <= 0) ||
+        (playerHp.curHp === null && playerHp.percentInt <= 0));
+
+    if (isDeadByHp) {
       deathCount += 1;
-      const reason = !hasValidRetreatTarget
-        ? '未開啟指定層撤離或為最高層模式'
-        : `目前層數（${currentFloor ?? '未知'}）未達撤離層（${retreatTargetFloor}）`;
-      origLog(`[結算統計] 判定為死亡（${reason}），累計死亡次數：${deathCount}`);
+      origLog(`[結算統計] 血量歸零（${playerHp.hpPairText}），判定為死亡，累計死亡次數：${deathCount}`);
+    } else {
+      timeoutCount += 1;
+      origLog(
+        `[結算統計] 結算時仍有血量（${playerHp.hpPairText}）且未達撤離層，判定為超時，累計超時次數：${timeoutCount}`
+      );
     }
   };
 
@@ -1922,6 +2069,13 @@
         settlementCountedForCurrentRun = false;
         retreatTriggeredForCurrentRun = false;
         restoreKeysAfterSettlementIfNeeded();
+        if (townAutoPref && firstEntryAfterAutoOnPending) {
+          firstEntryAfterAutoOnPending = false;
+          preSettlementKeySnapshot = null;
+          spaceEnabled = true;
+          arrowEnabled = true;
+          origLog('[自動進塔] 首次進入副本，已自動開啟空白鍵與方向鍵');
+        }
       }
       wasInTown = false;
       clickedFloorInTown = false;
@@ -2521,7 +2675,7 @@
       `空白：${spaceIntervalMs}ms\n` +
       `方向：${arrowDisplay} (${stepHoldMs}ms)\n` +
       `${settlementLine}\n` +
-      `再戰：${replayCount}次｜死亡：${deathCount}次`;
+      `再戰：${replayCount}次｜死亡：${deathCount}次｜超時：${timeoutCount}次`;
   };
 
   const renderButtons = (inTown = isInTown()) => {
@@ -2607,13 +2761,21 @@
   townBtn.addEventListener('click', () => {
     townAutoPref = !townAutoPref;
     if (!townAutoPref) {
+      firstEntryAfterAutoOnPending = false;
       clearTownWaitTimer();
     } else {
+      firstEntryAfterAutoOnPending = true;
       startTotalRunTimerIfNeeded();
       if (isInTown()) {
         wasInTown = true;
         clickedFloorInTown = false;
         scheduleTownEntryDelay();
+      } else {
+        // 若開啟自動進塔當下已在副本內，立即觸發首次自動開啟
+        firstEntryAfterAutoOnPending = false;
+        preSettlementKeySnapshot = null;
+        spaceEnabled = true;
+        arrowEnabled = true;
       }
     }
     stepTownAutomation();
@@ -2688,6 +2850,10 @@
 
     blackScreenLogs.length = 0;
     silverHistory.length = 0;
+    totalEarnedSilver = 0;
+    currentRunPeakSilver = 0;
+    isTrackingSilverRun = false;
+    firstEntryAfterAutoOnPending = false;
     totalRunStartAt = null;
     accumulatedRunMs = 0;
 

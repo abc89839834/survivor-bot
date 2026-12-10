@@ -1,4 +1,4 @@
-// 版本v22
+// 版本v23
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -22,7 +22,7 @@
 
   const FLOOR_MODE_HIGHEST = 'highest';
   const FLOOR_MIN = 1;
-  const FLOOR_MAX = 301;
+  const FLOOR_MAX = 501;
   const FLOOR_STEP = 5;
   const DEFAULT_FLOOR = 96;
   const DEFAULT_RETREAT_TARGET_FLOOR = 100;
@@ -721,30 +721,30 @@
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;">
-          <div style="font-size:15px;color:#94a3b8;font-weight:600;">遊戲時間（碼錶）</div>
-          <div id="__bs_timer__" style="font-size:30px;font-weight:800;color:#f8fafc;margin-top:4px;line-height:1.15;white-space:nowrap;">未在戰鬥中</div>
-          <div style="font-size:13px;color:#94a3b8;font-weight:600;margin-top:6px;">程式總運行時間</div>
-          <div id="__bs_total_runtime__" style="font-size:20px;font-weight:800;color:#38bdf8;margin-top:2px;line-height:1.15;white-space:nowrap;">00:00:00</div>
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px;">
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;justify-content:center;min-width:0;">
+          <div style="font-size:13px;color:#94a3b8;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">遊戲時間</div>
+          <div id="__bs_timer__" style="font-size:22px;font-weight:800;color:#f8fafc;margin-top:2px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">未在戰鬥中</div>
+          <div style="font-size:12px;color:#94a3b8;font-weight:600;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">總運行時間</div>
+          <div id="__bs_total_runtime__" style="font-size:16px;font-weight:800;color:#38bdf8;margin-top:2px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">00:00:00</div>
         </div>
 
-        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;justify-content:center;">
-          <div style="font-size:14px;color:#94a3b8;font-weight:600;margin-bottom:8px;">戰績次數統計</div>
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;justify-content:center;min-width:0;">
+          <div style="font-size:15px;color:#94a3b8;font-weight:700;margin-bottom:8px;">戰績次數統計</div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;white-space:nowrap;">
-            <div style="display:flex;flex-direction:column;align-items:center;flex:1;">
-              <span style="font-size:12px;color:#94a3b8;font-weight:600;">再戰</span>
-              <span id="__bs_replay_count__" style="font-size:20px;font-weight:800;color:#34d399;margin-top:2px;line-height:1.15;">0次</span>
+            <div style="display:flex;flex-direction:column;align-items:center;flex:1;min-width:0;">
+              <span style="font-size:14px;color:#94a3b8;font-weight:700;">再戰</span>
+              <span id="__bs_replay_count__" style="font-size:28px;font-weight:900;color:#34d399;margin-top:3px;line-height:1.15;">0次</span>
             </div>
-            <span style="color:#475569;font-size:20px;font-weight:700;">｜</span>
-            <div style="display:flex;flex-direction:column;align-items:center;flex:1;">
-              <span style="font-size:12px;color:#94a3b8;font-weight:600;">死亡</span>
-              <span id="__bs_death_count__" style="font-size:20px;font-weight:800;color:#f87171;margin-top:2px;line-height:1.15;">0次</span>
+            <span style="color:#475569;font-size:24px;font-weight:700;">｜</span>
+            <div style="display:flex;flex-direction:column;align-items:center;flex:1;min-width:0;">
+              <span style="font-size:14px;color:#94a3b8;font-weight:700;">死亡</span>
+              <span id="__bs_death_count__" style="font-size:28px;font-weight:900;color:#f87171;margin-top:3px;line-height:1.15;">0次</span>
             </div>
-            <span style="color:#475569;font-size:20px;font-weight:700;">｜</span>
-            <div style="display:flex;flex-direction:column;align-items:center;flex:1;">
-              <span style="font-size:12px;color:#94a3b8;font-weight:600;">超時</span>
-              <span id="__bs_timeout_count__" style="font-size:20px;font-weight:800;color:#fbbf24;margin-top:2px;line-height:1.15;">0次</span>
+            <span style="color:#475569;font-size:24px;font-weight:700;">｜</span>
+            <div style="display:flex;flex-direction:column;align-items:center;flex:1;min-width:0;">
+              <span style="font-size:14px;color:#94a3b8;font-weight:700;">超時</span>
+              <span id="__bs_timeout_count__" style="font-size:28px;font-weight:900;color:#fbbf24;margin-top:3px;line-height:1.15;">0次</span>
             </div>
           </div>
         </div>
@@ -767,18 +767,18 @@
         <div id="__bs_floor_line3__" style="font-size:22px;font-weight:700;color:#38bdf8;margin-top:3px;line-height:1.2;min-height:24px;"></div>
       </div>
 
-      <div id="__bs_boss_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;display:flex;align-items:center;gap:14px;">
-        <div id="__bs_player_hp_box__" style="display:flex;flex-direction:column;align-items:center;justify-content:center;flex-shrink:0;min-width:112px;max-width:136px;">
-          <div id="__bs_player_name__" style="font-size:13px;font-weight:800;color:#f8fafc;margin-bottom:6px;line-height:1.2;text-align:center;max-width:136px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">未知俠客</div>
-          <div id="__bs_player_orb__" style="position:relative;width:86px;height:86px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #2b0909 0%, #120404 70%, #090202 100%);border:3px solid #7f1d1d;box-shadow:0 0 16px rgba(220,38,38,0.45), inset 0 0 14px rgba(0,0,0,0.95);overflow:hidden;flex-shrink:0;">
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:10px;">
+        <div id="__bs_player_hp_box__" style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:10px 10px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;">
+          <div id="__bs_player_name__" style="font-size:13px;font-weight:800;color:#f8fafc;margin-bottom:6px;line-height:1.2;text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">未知俠客</div>
+          <div id="__bs_player_orb__" style="position:relative;width:84px;height:84px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #2b0909 0%, #120404 70%, #090202 100%);border:3px solid #7f1d1d;box-shadow:0 0 16px rgba(220,38,38,0.45), inset 0 0 14px rgba(0,0,0,0.95);overflow:hidden;flex-shrink:0;">
             <div id="__bs_player_orb_liquid__" style="position:absolute;left:0;right:0;bottom:0;height:100%;background:radial-gradient(circle at 38% 24%, #ff4d4d 0%, #dc2626 42%, #7f1d1d 85%, #450a0a 100%);box-shadow:inset 0 6px 12px rgba(255,180,180,0.45), 0 -2px 8px rgba(248,113,113,0.75);transition:height 0.25s ease;"></div>
             <div style="position:absolute;top:11px;left:18px;width:20px;height:11px;border-radius:50%;background:radial-gradient(circle, rgba(255,255,255,0.65) 0%, rgba(255,255,255,0) 75%);transform:rotate(-22deg);pointer-events:none;"></div>
             <div style="position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 12px rgba(0,0,0,0.85);pointer-events:none;"></div>
           </div>
-          <div id="__bs_player_hp_text__" style="font-size:13px;font-weight:800;color:#fecaca;margin-top:6px;line-height:1.15;white-space:nowrap;text-align:center;">2200 / 2200</div>
+          <div id="__bs_player_hp_text__" style="font-size:13px;font-weight:800;color:#fecaca;margin-top:6px;line-height:1.15;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;">2200 / 2200</div>
         </div>
 
-        <div style="flex:1;min-width:0;border-left:1px solid #1e293b;padding-left:14px;">
+        <div id="__bs_boss_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;justify-content:center;min-width:0;">
           <div style="font-size:15px;color:#94a3b8;font-weight:600;margin-bottom:4px;">BOSS 資訊</div>
           <div id="__bs_boss_name__" style="font-size:23px;font-weight:800;color:#94a3b8;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">當前無BOSS</div>
           <div id="__bs_boss_bar_row__" style="display:none;align-items:center;gap:8px;margin-top:8px;">
@@ -1146,6 +1146,8 @@
   let wasInTown = false;
   let clickedFloorInTown = false;
   let clickedTowerInTown = false;
+  let clickedStationInTown = false;
+  let waitingStationDisappear = false;
   let lastTownActionAt = 0;
   let awaitingDungeonEntry = false;
   let dungeonKeyStartTimer = null;
@@ -2008,9 +2010,25 @@
 
   const executeTownClickSteps = () => {
     const now = Date.now();
+    const stationBtn = findStationButton();
+    const floorBtn = findSelectedFloorButton();
+    const towerBtn = findTowerCandidate();
+
+    // 若已點過出擊按鈕且出擊按鈕仍在畫面上：
+    // 等出擊按鈕消失，且仍在主城，才繼續執行後續動作（除非起始層數按鈕及登塔挑戰按鈕皆未出現）
+    if (waitingStationDisappear && stationBtn) {
+      if (!floorBtn && !towerBtn) {
+        waitingStationDisappear = false;
+        clickedStationInTown = false;
+      } else {
+        return;
+      }
+    } else if (waitingStationDisappear && !stationBtn) {
+      waitingStationDisappear = false;
+    }
+
     if (now - lastTownActionAt < TOWN_CLICK_COOLDOWN_MS) return;
 
-    const floorBtn = findSelectedFloorButton();
     if (floorBtn && !clickedFloorInTown) {
       if (isHighestFloorMode()) {
         if (highestFloorReadyAt > now) return;
@@ -2043,13 +2061,18 @@
       return;
     }
 
-    const stationBtn = findStationButton();
-    if (stationBtn) {
+    // 出擊按鈕出現且尚未點過（或無起始層數按鈕及登塔挑戰按鈕）時，只點一次出擊按鈕
+    if (stationBtn && !clickedStationInTown) {
       lastTownActionAt = now;
+      clickedStationInTown = true;
+      waitingStationDisappear = true;
       clickedFloorInTown = false;
       dispatchFullClick(stationBtn);
+      origLog('[進塔] 已點擊出擊按鈕一次，等待出擊按鈕消失並確認仍在主城');
       setTimeout(() => {
         if (!townAutoPref || !isInTown()) return;
+        if (findStationButton()) return;
+        waitingStationDisappear = false;
         const nextFloorBtn = findSelectedFloorButton();
         if (nextFloorBtn && !clickedFloorInTown) {
           if (isHighestFloorMode()) {
@@ -2122,6 +2145,8 @@
       wasInTown = false;
       clickedFloorInTown = false;
       clickedTowerInTown = false;
+      clickedStationInTown = false;
+      waitingStationDisappear = false;
       clearTownWaitTimer();
       if (dungeonKeyStartReadyAt > Date.now() || dungeonKeyStartTimer !== null) {
         syncKeyOutputs(true);
@@ -2151,6 +2176,8 @@
       wasInTown = true;
       clickedFloorInTown = false;
       clickedTowerInTown = false;
+      clickedStationInTown = false;
+      waitingStationDisappear = false;
       scheduleTownEntryDelay();
       return;
     }
@@ -2683,7 +2710,7 @@
       const remainKeySec = Math.max(0.1, (dungeonKeyStartReadyAt - Date.now()) / 1000).toFixed(1);
       locText = `已進副本（${remainKeySec}s 啟動按鍵）`;
     } else if (inTown) {
-      if (awaitingDungeonEntry) {
+      if (awaitingDungeonEntry || waitingStationDisappear) {
         locText = '主城（等待出擊按鈕消失）';
       } else if (townAutoPref && townReadyAt > Date.now()) {
         const remainTownSec = Math.max(0.1, (townReadyAt - Date.now()) / 1000).toFixed(1);
@@ -2819,6 +2846,8 @@
       if (isInTown()) {
         wasInTown = true;
         clickedFloorInTown = false;
+        clickedStationInTown = false;
+        waitingStationDisappear = false;
         scheduleTownEntryDelay();
       } else {
         // 若開啟自動進塔當下已在副本內，立即觸發首次自動開啟

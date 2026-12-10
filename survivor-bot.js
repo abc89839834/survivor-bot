@@ -2620,7 +2620,7 @@
   spaceIntervalInput.min = String(MIN_SPACE_INTERVAL_MS);
   spaceIntervalInput.step = '50';
   spaceIntervalInput.value = String(spaceIntervalMs);
-  spaceIntervalInput.title = '最低 100 毫秒，預設 1700 毫秒';
+  spaceIntervalInput.title = '最低 100 毫秒，預設 1350 毫秒';
   spaceIntervalInput.style.cssText = numberInputStyle;
 
   spaceIntervalRow.append(spaceIntervalLabel, spaceIntervalInput);

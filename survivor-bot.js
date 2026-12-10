@@ -41,7 +41,7 @@
   const DEFAULT_ARROW_HOLD_MS = 700;
 
   const MIN_SPACE_INTERVAL_MS = 100;
-  const DEFAULT_SPACE_INTERVAL_MS = 1700;
+  const DEFAULT_SPACE_INTERVAL_MS = 1350;
   const KEY_REPEAT_MS = 120;
 
   // 低耗電排程：主城 1000ms、副本與結算偵測預設 10000ms（安全降載時 20000ms）、結算點擊緩衝 2000ms

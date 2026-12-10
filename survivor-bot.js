@@ -1,4 +1,4 @@
-// 版本v24
+// 版本v24-1
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();

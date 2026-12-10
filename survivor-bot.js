@@ -1,4 +1,4 @@
-// 版本v23-1
+// 版本v24
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -41,7 +41,7 @@
   const DEFAULT_ARROW_HOLD_MS = 700;
 
   const MIN_SPACE_INTERVAL_MS = 100;
-  const DEFAULT_SPACE_INTERVAL_MS = 1350;
+  const DEFAULT_SPACE_INTERVAL_MS = 1700;
   const KEY_REPEAT_MS = 120;
 
   // 低耗電排程：主城 1000ms、副本與結算偵測預設 10000ms（安全降載時 20000ms）、結算點擊緩衝 2000ms
@@ -58,6 +58,7 @@
   const DUNGEON_KEY_START_DELAY_MS = 500;
   const RETREAT_STEP_INTERVAL_MS = 1000;
   const RETREAT_COOLDOWN_MS = 5000;
+  const LOW_HP_RETREAT_THRESHOLD_PCT = 20;
 
   const SPEED_OPTIONS = [
     ...Array.from({ length: 11 }, (_, i) => Number((1 + i * 0.1).toFixed(2))),
@@ -256,10 +257,11 @@
   const blackScreenLogs = [];
   const silverHistory = [];
 
-  // 再戰次數、死亡次數、超時次數分開統計
+  // 再戰次數、死亡次數、超時次數、低血量撤離次數分開統計
   let replayCount = 0;
   let deathCount = 0;
   let timeoutCount = 0;
+  let lowHpRetreatCount = 0;
 
   // 累計總銀兩收入（腳本啟動掛機以來累計賺到的總銀兩）與單次副本銀兩追蹤
   let totalEarnedSilver = 0;
@@ -591,6 +593,7 @@
   let elBlackReplayCount = null;
   let elBlackDeathCount = null;
   let elBlackTimeoutCount = null;
+  let elBlackLowHpCount = null;
   let elBlackSilverOverall = null;
   let elBlackSilverRolling = null;
   let elBlackSilverRun = null;
@@ -746,6 +749,11 @@
               <span style="font-size:14px;color:#94a3b8;font-weight:700;">超時</span>
               <span id="__bs_timeout_count__" style="font-size:28px;font-weight:900;color:#fbbf24;margin-top:3px;line-height:1.15;">0次</span>
             </div>
+            <span style="color:#475569;font-size:24px;font-weight:700;">｜</span>
+            <div style="display:flex;flex-direction:column;align-items:center;flex:1;min-width:0;">
+              <span style="font-size:14px;color:#94a3b8;font-weight:700;">低血量</span>
+              <span id="__bs_low_hp_count__" style="font-size:28px;font-weight:900;color:#fb7185;margin-top:3px;line-height:1.15;">0次</span>
+            </div>
           </div>
         </div>
       </div>
@@ -806,6 +814,7 @@
     elBlackReplayCount = overlay.querySelector('#__bs_replay_count__');
     elBlackDeathCount = overlay.querySelector('#__bs_death_count__');
     elBlackTimeoutCount = overlay.querySelector('#__bs_timeout_count__');
+    elBlackLowHpCount = overlay.querySelector('#__bs_low_hp_count__');
     elBlackSilverOverall = overlay.querySelector('#__bs_silver_overall__');
     elBlackSilverRolling = overlay.querySelector('#__bs_silver_rolling__');
     elBlackSilverRun = overlay.querySelector('#__bs_silver_run__');
@@ -862,6 +871,7 @@
     if (elBlackReplayCount) elBlackReplayCount.textContent = `${replayCount}次`;
     if (elBlackDeathCount) elBlackDeathCount.textContent = `${deathCount}次`;
     if (elBlackTimeoutCount) elBlackTimeoutCount.textContent = `${timeoutCount}次`;
+    if (elBlackLowHpCount) elBlackLowHpCount.textContent = `${lowHpRetreatCount}次`;
     if (elBlackSilverOverall) elBlackSilverOverall.textContent = overallText;
     if (elBlackSilverRolling) elBlackSilverRolling.textContent = rollingText;
     if (elBlackSilverRun) elBlackSilverRun.textContent = formatWanSilver(silverStats.currentRunSilver);
@@ -1108,11 +1118,13 @@
   let arrowEnabled = false;
   let autoReturnTownEnabled = true;
 
-  // 到達指定層數後自動暫停並「撤離並結算獎勵」
+  // 到達指定層數或低血量（< 20%）後自動暫停並「撤離並結算獎勵」
   let autoRetreatEnabled = false;
+  let lowHpAutoRetreatEnabled = true;
   let retreatTargetFloor = DEFAULT_RETREAT_TARGET_FLOOR;
   let retreatStepTimer = null;
   let retreatInProgress = false;
+  let retreatReason = ''; // 'floor' | 'low_hp' | ''
   let lastRetreatCompletedAt = 0;
 
   let preSettlementKeySnapshot = null;
@@ -1138,6 +1150,7 @@
   let lastReturnTownClickAt = 0;
   let settlementCountedForCurrentRun = false;
   let retreatTriggeredForCurrentRun = false;
+  let lowHpRetreatTriggeredForCurrentRun = false;
 
   let townWaitTimer = null;
   let townReadyAt = 0;
@@ -1683,16 +1696,22 @@
     origLog(`[撤離] 已派發單次 Escape keydown（t=${now}）`);
   };
 
-  // 打完指定層數（進入 retreatTargetFloor + 1 層時）執行：暫停 -> 撤離並結算獎勵
-  const triggerRetreatSequence = (currentFloor) => {
+  // 執行撤離流程（指定層數撤離 或 低血量撤離）：暫停 -> 撤離並結算獎勵
+  const triggerRetreatSequence = (reasonLabel, reasonKind = 'floor') => {
     const now = Date.now();
     if (retreatInProgress || now - lastRetreatCompletedAt < RETREAT_COOLDOWN_MS) {
       return;
     }
 
     retreatInProgress = true;
-    retreatTriggeredForCurrentRun = true;
-    origLog(`[撤離] 已進入第 ${currentFloor} 層（完成第 ${retreatTargetFloor} 層），準備暫停並撤離`);
+    retreatReason = reasonKind;
+    if (reasonKind === 'low_hp') {
+      lowHpRetreatTriggeredForCurrentRun = true;
+      origLog(`[低血量撤離] ${reasonLabel}，準備暫停並撤離`);
+    } else {
+      retreatTriggeredForCurrentRun = true;
+      origLog(`[撤離] ${reasonLabel}，準備暫停並撤離`);
+    }
 
     if (preSettlementKeySnapshot === null) {
       preSettlementKeySnapshot = {
@@ -1710,7 +1729,12 @@
     let escSentCount = 0;
 
     const stepClickRetreat = (attempt = 0) => {
-      if (!autoRetreatEnabled || isHighestFloorMode()) {
+      if (reasonKind === 'floor' && (!autoRetreatEnabled || isHighestFloorMode())) {
+        clearRetreatSequence();
+        updateStatus();
+        return;
+      }
+      if (reasonKind === 'low_hp' && !lowHpAutoRetreatEnabled) {
         clearRetreatSequence();
         updateStatus();
         return;
@@ -1769,7 +1793,58 @@
 
     // 打完第 N 層（即進入第 N + 1 層時）觸發撤離
     if (currentFloor >= retreatTargetFloor + 1) {
-      triggerRetreatSequence(currentFloor);
+      triggerRetreatSequence(
+        `已進入第 ${currentFloor} 層（完成第 ${retreatTargetFloor} 層）`,
+        'floor'
+      );
+    }
+  };
+
+  const getPlayerHpPercentExact = () => {
+    const hpTextEl = document.querySelector('#hud-hp-text');
+    const hpFillEl = document.querySelector('#hud-hp-fill');
+
+    const rawHpText = (hpTextEl?.textContent || '').replace(/\s+/g, ' ').trim();
+    let curHp = null;
+    let maxHp = null;
+    const hpMatch = rawHpText.match(/([\d,]+)\s*\/\s*([\d,]+)/);
+    if (hpMatch) {
+      curHp = parseInt(hpMatch[1].replace(/,/g, ''), 10);
+      maxHp = parseInt(hpMatch[2].replace(/,/g, ''), 10);
+    }
+
+    if (curHp !== null && maxHp !== null && maxHp > 0) {
+      return (curHp / maxHp) * 100;
+    }
+
+    const inlineWidth = (hpFillEl?.style?.width || '').trim();
+    const widthMatch = inlineWidth.match(/([\d.]+)\s*%/);
+    if (widthMatch) {
+      const rawPct = parseFloat(widthMatch[1]);
+      if (Number.isFinite(rawPct)) {
+        return rawPct;
+      }
+    }
+
+    return null;
+  };
+
+  const checkLowHpRetreatCondition = () => {
+    if (!lowHpAutoRetreatEnabled || isInTown() || retreatInProgress) {
+      return;
+    }
+    if (findSettlementButtons()) {
+      return;
+    }
+    const hpPct = getPlayerHpPercentExact();
+    if (hpPct === null || !Number.isFinite(hpPct)) return;
+
+    if (hpPct < LOW_HP_RETREAT_THRESHOLD_PCT) {
+      const pctLabel = `${hpPct.toFixed(1).replace(/\.0$/, '')}%`;
+      triggerRetreatSequence(
+        `低血量撤離：人物血量 ${pctLabel} 低於 ${LOW_HP_RETREAT_THRESHOLD_PCT}%`,
+        'low_hp'
+      );
     }
   };
 
@@ -1814,6 +1889,12 @@
       hasValidRetreatTarget &&
       (retreatTriggeredForCurrentRun ||
         (currentFloor !== null && currentFloor >= retreatTargetFloor + 1));
+
+    if (lowHpRetreatTriggeredForCurrentRun) {
+      lowHpRetreatCount += 1;
+      origLog(`[結算統計] 低血量撤離，累計低血量次數：${lowHpRetreatCount}`);
+      return;
+    }
 
     if (reachedTargetFloor) {
       replayCount += 1;
@@ -2112,6 +2193,8 @@
       if (wasInTown) {
         settlementCountedForCurrentRun = false;
         retreatTriggeredForCurrentRun = false;
+        lowHpRetreatTriggeredForCurrentRun = false;
+        retreatReason = '';
         clearDungeonKeyStartDelay();
         dungeonKeyStartReadyAt = Date.now() + DUNGEON_KEY_START_DELAY_MS;
         origLog('[進塔] 出擊按鈕已消失且雙重確認進入副本，500ms 後啟動按鍵');
@@ -2198,6 +2281,7 @@
     stepTownAutomation();
 
     if (!isInTown()) {
+      checkLowHpRetreatCondition();
       checkFloorRetreatCondition();
       checkSettlementScreen(Date.now());
     }
@@ -2728,14 +2812,22 @@
           : `撤離：打完第 ${retreatTargetFloor} 層（進 ${retreatTargetFloor + 1} 層）`
         : '撤離：已關閉';
 
+    const lowHpLine =
+      retreatInProgress && retreatReason === 'low_hp'
+        ? '低血量撤離：低血量撤離中（<20%）'
+        : lowHpRetreatTriggeredForCurrentRun
+          ? '低血量撤離：已觸發低血量撤離'
+          : `低血量撤離：${lowHpAutoRetreatEnabled ? '開啟（<20%）' : '關閉'}`;
+
     statusText.textContent =
       `位置：${locText}\n` +
       `層數：${getTargetFloorLabel()}\n` +
       `${retreatLine}\n` +
+      `${lowHpLine}\n` +
       `空白：${spaceIntervalMs}ms\n` +
       `方向：${arrowDisplay} (${stepHoldMs}ms)\n` +
       `${settlementLine}\n` +
-      `再戰：${replayCount}次｜死亡：${deathCount}次｜超時：${timeoutCount}次`;
+      `再戰：${replayCount}次｜死亡：${deathCount}次｜超時：${timeoutCount}次｜低血量：${lowHpRetreatCount}次`;
   };
 
   const renderButtons = (inTown = isInTown()) => {

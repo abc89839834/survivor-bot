@@ -1,4 +1,4 @@
-// 版本v26
+// 版本v27
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -59,6 +59,13 @@
   const RETREAT_STEP_INTERVAL_MS = 1000;
   const RETREAT_COOLDOWN_MS = 5000;
   const LOW_HP_RETREAT_THRESHOLD_PCT = 20;
+  const SILVER_EXCHANGE_TRIGGER_THRESHOLD = 950000000; // 超過 9 億 5000 萬觸發檢查/兌換
+  const DEFAULT_KEEP_SILVER = 900000000;               // 預設保留 9 億銀兩
+  const SILVER_EXCHANGE_UNIT_COST = 100000;            // 每 10 萬銀兩換 1 娛樂幣
+  const MIN_KEEP_SILVER = 0;
+  const MAX_KEEP_SILVER = 990000000;
+  const KEEP_SILVER_STEP = 10000000;
+
 
   const SPEED_OPTIONS = [
     ...Array.from({ length: 11 }, (_, i) => Number((1 + i * 0.1).toFixed(2))),
@@ -359,21 +366,67 @@
   };
 
   let cachedWalletSilver = null;
+  let cachedCasinoCoins = null;
 
-  const parseWalletSilver = () => {
-    const chips = Array.from(document.querySelectorAll('.meta-pill-chip'));
+  const parseSilverFromNodeList = (root) => {
+    const chips = Array.from((root || document).querySelectorAll('.meta-pill-chip'));
     for (let i = 0; i < chips.length; i++) {
       const txt = (chips[i].textContent || '').replace(/\s+/g, ' ').trim();
-      const match = txt.match(/銀兩\s*[：:]?\s*([\d,]+)/);
+      const match = txt.match(/(?:持有)?銀兩\s*[：:]?\s*([\d,]+)/);
       if (match) {
         const val = parseInt(match[1].replace(/,/g, ''), 10);
         if (Number.isFinite(val)) {
-          cachedWalletSilver = val;
           return val;
         }
       }
     }
+    return null;
+  };
+
+  const parseWalletSilver = () => {
+    const dlg = document.querySelector('#casino-counter-dialog');
+    const fromDlg = dlg ? parseSilverFromNodeList(dlg) : null;
+    if (fromDlg !== null) {
+      cachedWalletSilver = fromDlg;
+      return fromDlg;
+    }
+    const fromDoc = parseSilverFromNodeList(document);
+    if (fromDoc !== null) {
+      cachedWalletSilver = fromDoc;
+      return fromDoc;
+    }
     return cachedWalletSilver;
+  };
+
+  const parseCasinoCoinsFromNodeList = (root) => {
+    const chips = Array.from((root || document).querySelectorAll('.meta-pill-chip'));
+    for (let i = 0; i < chips.length; i++) {
+      const txt = (chips[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (!txt.includes('娛樂幣')) continue;
+      const match = txt.match(/娛樂幣(?:（[^）]*）)?\s*[：:]?\s*([\d,]+)/);
+      if (match) {
+        const val = parseInt(match[1].replace(/,/g, ''), 10);
+        if (Number.isFinite(val)) {
+          return val;
+        }
+      }
+    }
+    return null;
+  };
+
+  const parseCasinoCoins = () => {
+    const dlg = document.querySelector('#casino-counter-dialog');
+    const fromDlg = dlg ? parseCasinoCoinsFromNodeList(dlg) : null;
+    if (fromDlg !== null) {
+      cachedCasinoCoins = fromDlg;
+      return fromDlg;
+    }
+    const fromDoc = parseCasinoCoinsFromNodeList(document);
+    if (fromDoc !== null) {
+      cachedCasinoCoins = fromDoc;
+      return fromDoc;
+    }
+    return cachedCasinoCoins;
   };
 
   const getRawWaveOrCalloutText = () => {
@@ -635,6 +688,7 @@
   let elBlackSilverRun = null;
   let elBlackSilverTotal = null;
   let elBlackSilverWallet = null;
+  let elBlackCasinoCoins = null;
   let elBlackPlayerName = null;
   let elBlackPlayerOrbLiquid = null;
   let elBlackPlayerHpText = null;
@@ -802,7 +856,10 @@
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;padding-top:6px;border-top:1px solid #1e293b;">
           <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">單次副本：<span id="__bs_silver_run__" style="color:#fde047;">0</span></div>
           <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">累計總銀兩：<span id="__bs_silver_total__" style="color:#4ade80;">0</span></div>
-          <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">身上銀兩：<span id="__bs_silver_wallet__" style="color:#f59e0b;">--</span></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;">
+            <span style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">身上銀兩：<span id="__bs_silver_wallet__" style="color:#f59e0b;">--</span></span>
+            <span style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;flex-shrink:0;">娛樂幣：<span id="__bs_casino_coins__" style="color:#fde047;">--</span></span>
+          </div>
         </div>
       </div>
 
@@ -858,6 +915,7 @@
     elBlackSilverRun = overlay.querySelector('#__bs_silver_run__');
     elBlackSilverTotal = overlay.querySelector('#__bs_silver_total__');
     elBlackSilverWallet = overlay.querySelector('#__bs_silver_wallet__');
+    elBlackCasinoCoins = overlay.querySelector('#__bs_casino_coins__');
     elBlackPlayerName = overlay.querySelector('#__bs_player_name__');
     elBlackPlayerOrbLiquid = overlay.querySelector('#__bs_player_orb_liquid__');
     elBlackPlayerHpText = overlay.querySelector('#__bs_player_hp_text__');
@@ -914,10 +972,14 @@
     if (elBlackSilverOverall) elBlackSilverOverall.textContent = overallText;
     if (elBlackSilverRolling) elBlackSilverRolling.textContent = rollingText;
     const walletSilver = parseWalletSilver();
+    const casinoCoins = parseCasinoCoins();
     if (elBlackSilverRun) elBlackSilverRun.textContent = formatWanSilver(silverStats.currentRunSilver);
     if (elBlackSilverTotal) elBlackSilverTotal.textContent = formatWanSilver(silverStats.totalSilver);
     if (elBlackSilverWallet) {
       elBlackSilverWallet.textContent = walletSilver !== null ? formatWanSilver(walletSilver) : '--';
+    }
+    if (elBlackCasinoCoins) {
+      elBlackCasinoCoins.textContent = casinoCoins !== null ? formatLargeNumber(casinoCoins) : '--';
     }
 
     const playerName = parsePlayerName();
@@ -2131,9 +2193,195 @@
     return true;
   };
 
+  let autoExchangeCoinsEnabled = true;
+  let keepSilverAmount = DEFAULT_KEEP_SILVER;
+  let exchangeInProgress = false;
+  let townEntryBlockedBySilverCap = false;
+  let lastExchangeCheckAt = 0;
+  let exchangeCheckDoneForCurrentTownVisit = false;
+
+  const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const sanitizeKeepSilver = (val) => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return DEFAULT_KEEP_SILVER;
+    return Math.max(MIN_KEEP_SILVER, Math.min(MAX_KEEP_SILVER, Math.round(num)));
+  };
+
+  const openNpcCounterDialog = async () => {
+    const dlg = document.querySelector('#casino-counter-dialog');
+    if (!dlg) return null;
+    if (!dlg.open) {
+      if (typeof dlg.showModal === 'function') {
+        try {
+          dlg.showModal();
+        } catch (_) {
+          dlg.setAttribute('open', '');
+        }
+      } else if (typeof dlg.show === 'function') {
+        dlg.show();
+      } else {
+        dlg.setAttribute('open', '');
+      }
+      await sleepMs(250);
+    }
+    return dlg;
+  };
+
+  const closeNpcCounterDialog = (dlg) => {
+    const dialogEl = dlg || document.querySelector('#casino-counter-dialog');
+    const closeBtn =
+      document.querySelector('#btn-close-casino-counter') ||
+      document.querySelector('#btn-close-casino-counter-x');
+    if (closeBtn && !closeBtn.disabled) {
+      closeBtn.click();
+    } else if (dialogEl && typeof dialogEl.close === 'function') {
+      dialogEl.close();
+    } else if (dialogEl) {
+      dialogEl.removeAttribute('open');
+    }
+  };
+
+  const setExchangeQtyInputValue = (input, qty) => {
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      'value'
+    )?.set;
+    if (nativeSetter) {
+      nativeSetter.call(input, String(qty));
+    } else {
+      input.value = String(qty);
+    }
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+
+  const runPostDungeonSilverCheckAndExchange = async () => {
+    if (exchangeInProgress) return false;
+    exchangeInProgress = true;
+    try {
+      const preDlg = document.querySelector('#casino-counter-dialog');
+      const currentSilver =
+        parseSilverFromNodeList(preDlg) ?? parseSilverFromNodeList(document) ?? parseWalletSilver();
+
+      if (currentSilver === null || !Number.isFinite(currentSilver)) {
+        townEntryBlockedBySilverCap = false;
+        return true;
+      }
+
+      if (currentSilver <= SILVER_EXCHANGE_TRIGGER_THRESHOLD) {
+        townEntryBlockedBySilverCap = false;
+        return true;
+      }
+
+      // 身上銀兩超過 9 億 5000 萬
+      if (!autoExchangeCoinsEnabled) {
+        townEntryBlockedBySilverCap = true;
+        origWarn(
+          `[銀兩上限保護] 身上銀兩 ${formatLargeNumber(currentSilver)} 已超過 9億5000萬，且「自動換娛樂幣」未啟用，已停止進入副本以避免超過 10 億銀兩`
+        );
+        return false;
+      }
+
+      townEntryBlockedBySilverCap = false;
+      const dlg = await openNpcCounterDialog();
+      if (!dlg) {
+        origWarn('[自動換幣] 找不到 #casino-counter-dialog，略過兌換繼續進塔');
+        return true;
+      }
+
+      const refreshedSilver =
+        parseSilverFromNodeList(dlg) ?? parseSilverFromNodeList(document) ?? currentSilver;
+      const targetQty = Math.floor((refreshedSilver - keepSilverAmount) / SILVER_EXCHANGE_UNIT_COST);
+
+      if (targetQty < 1) {
+        await sleepMs(200);
+        closeNpcCounterDialog(dlg);
+        origLog(
+          `[自動換幣] 目前銀兩 ${formatLargeNumber(refreshedSilver)} 扣除保留 ${formatLargeNumber(keepSilverAmount)} 後不足 10 萬（targetQty=${targetQty}），已關閉 NPC 介面`
+        );
+        return true;
+      }
+
+      const input = document.querySelector('#casino-exchange-qty');
+      if (!input) {
+        closeNpcCounterDialog(dlg);
+        origWarn('[自動換幣] 找不到 #casino-exchange-qty，已關閉 NPC 介面');
+        return true;
+      }
+
+      const maxAllowed = parseInt(input.max, 10);
+      const finalQty =
+        Number.isFinite(maxAllowed) && maxAllowed > 0
+          ? Math.min(targetQty, maxAllowed)
+          : targetQty;
+
+      setExchangeQtyInputValue(input, finalQty);
+      await sleepMs(150);
+
+      const confirmBtn = document.querySelector('#btn-casino-exchange-confirm');
+      if (!confirmBtn || confirmBtn.disabled) {
+        closeNpcCounterDialog(dlg);
+        origWarn('[自動換幣] 找不到或無法點擊 #btn-casino-exchange-confirm，已關閉 NPC 介面');
+        return true;
+      }
+
+      confirmBtn.click();
+      origLog(
+        `[自動換幣] 銀兩 ${formatLargeNumber(refreshedSilver)}（保留 ${formatLargeNumber(keepSilverAmount)}），兌換 ${finalQty} 枚娛樂幣`
+      );
+      await sleepMs(300);
+      closeNpcCounterDialog(dlg);
+      await sleepMs(150);
+      parseWalletSilver();
+      parseCasinoCoins();
+      return true;
+    } finally {
+      exchangeInProgress = false;
+      if (typeof updateStatus === 'function') updateStatus();
+    }
+  };
+
   const executeTownClickSteps = () => {
     const now = Date.now();
+    if (exchangeInProgress) return;
     if (now - lastTownActionAt < TOWN_CLICK_COOLDOWN_MS) return;
+
+    if (!exchangeCheckDoneForCurrentTownVisit && now - lastExchangeCheckAt >= 2000) {
+      lastExchangeCheckAt = now;
+      exchangeCheckDoneForCurrentTownVisit = true;
+      runPostDungeonSilverCheckAndExchange().then((canProceed) => {
+        if (canProceed && townAutoPref && isInTown()) {
+          lastTownActionAt = 0;
+          const floorBtnNow = findSelectedFloorButton();
+          const towerBtnNow = findTowerCandidate();
+          if (floorBtnNow && !clickedFloorInTown && !isHighestFloorMode()) {
+            clickFloorAndTower(floorBtnNow, Date.now());
+          } else if ((floorBtnNow || towerBtnNow) && clickTowerChallengeIfPresent()) {
+            lastTownActionAt = Date.now();
+            markAwaitingDungeonEntry();
+          } else {
+            const stationNow = findStationButton();
+            if (stationNow) {
+              lastTownActionAt = Date.now();
+              clickedFloorInTown = false;
+              dispatchFullClick(stationNow);
+            }
+          }
+        }
+        updateStatus();
+      });
+      return;
+    }
+
+    if (townEntryBlockedBySilverCap) {
+      const curSilver = parseWalletSilver();
+      if (curSilver !== null && curSilver <= SILVER_EXCHANGE_TRIGGER_THRESHOLD) {
+        townEntryBlockedBySilverCap = false;
+      } else {
+        return;
+      }
+    }
 
     const floorBtn = findSelectedFloorButton();
     const towerBtn = findTowerCandidate();
@@ -2275,6 +2523,8 @@
     clearRetreatSequence();
     if (silverHistory.length > 0) silverHistory.length = 0;
     if (justReturnedToTown) {
+      exchangeCheckDoneForCurrentTownVisit = false;
+      townEntryBlockedBySilverCap = false;
       runPeriodicMemoryCleanup();
     }
     syncKeyOutputs(true);
@@ -2413,6 +2663,8 @@
     target === spaceIntervalInput ||
     target === floorSelect ||
     target === retreatFloorSelect ||
+    target === keepSilverSelect ||
+    target === autoExchangeBtn ||
     target === speedSelect ||
     target === erudaBtn ||
     target === blackScreenBtn;
@@ -2605,6 +2857,49 @@
   }
 
   retreatFloorRow.append(retreatFloorLabel, retreatFloorSelect);
+
+  // --- 自動換娛樂幣與保留銀兩設定區塊 ---
+  const autoExchangeBtn = document.createElement('button');
+  autoExchangeBtn.style.cssText = btnStyle;
+
+  const keepSilverRow = document.createElement('div');
+  keepSilverRow.style.cssText = settingRowStyle;
+
+  const keepSilverLabel = document.createElement('label');
+  keepSilverLabel.textContent = '保留銀兩：';
+  keepSilverLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; flex-shrink: 0;';
+
+  const keepSilverSelect = document.createElement('select');
+  keepSilverSelect.style.cssText = selectStyle;
+
+  for (let s = MIN_KEEP_SILVER; s <= MAX_KEEP_SILVER; s += KEEP_SILVER_STEP) {
+    const opt = document.createElement('option');
+    opt.value = String(s);
+    opt.textContent = formatLargeNumber(s);
+    if (s === keepSilverAmount) {
+      opt.selected = true;
+    }
+    keepSilverSelect.appendChild(opt);
+  }
+
+  keepSilverRow.append(keepSilverLabel, keepSilverSelect);
+
+  keepSilverSelect.addEventListener('change', () => {
+    keepSilverAmount = sanitizeKeepSilver(keepSilverSelect.value);
+    keepSilverSelect.value = String(keepSilverAmount);
+    renderButtons(isInTown());
+    updateStatus();
+  });
+
+  autoExchangeBtn.addEventListener('click', () => {
+    autoExchangeCoinsEnabled = !autoExchangeCoinsEnabled;
+    if (autoExchangeCoinsEnabled) {
+      townEntryBlockedBySilverCap = false;
+    }
+    exchangeCheckDoneForCurrentTownVisit = false;
+    renderButtons(isInTown());
+    updateStatus();
+  });
 
   const syncRetreatOptionsWithStartFloor = () => {
     const highestMode = isHighestFloorMode();
@@ -2895,10 +3190,20 @@
       `方向：${arrowDisplay} (${stepHoldMs}ms)\n` +
       `${settlementLine}\n` +
       `再戰：${replayCount}次｜死亡：${deathCount}次\n` +
-      `超時：${timeoutCount}次｜低血量：${lowHpRetreatCount}次`;
+      `超時：${timeoutCount}次｜低血量：${lowHpRetreatCount}次\n` +
+      `換幣：${autoExchangeCoinsEnabled ? `開(留${formatLargeNumber(keepSilverAmount)})` : '關(9.5億停進塔)'}${townEntryBlockedBySilverCap ? '［已停進塔］' : ''}`;
   };
 
   const renderButtons = (inTown = isInTown()) => {
+    if (autoExchangeCoinsEnabled) {
+      autoExchangeBtn.textContent = '自動換娛樂幣：開啟中';
+      autoExchangeBtn.style.background = '#ca8a04';
+      autoExchangeBtn.style.color = '#ffffff';
+    } else {
+      autoExchangeBtn.textContent = '自動換娛樂幣：已關閉';
+      autoExchangeBtn.style.background = '#374151';
+      autoExchangeBtn.style.color = '#e5e7eb';
+    }
     if (townAutoPref) {
       townBtn.textContent = '自動進塔：開啟中';
       townBtn.style.background = '#7c3aed';
@@ -2985,6 +3290,8 @@
       awaitingDungeonEntry = false;
       clearTownWaitTimer();
     } else {
+      exchangeCheckDoneForCurrentTownVisit = false;
+      townEntryBlockedBySilverCap = false;
       firstEntryAfterAutoOnPending = true;
       startTotalRunTimerIfNeeded();
       if (isInTown()) {
@@ -3141,6 +3448,8 @@
     floorRow,
     retreatToggleBtn,
     retreatFloorRow,
+    autoExchangeBtn,
+    keepSilverRow,
     spaceBtn,
     spaceIntervalRow,
     arrowBtn,

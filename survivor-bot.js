@@ -1,4 +1,4 @@
-// 版本v28
+// 版本v29
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -2292,13 +2292,13 @@
 
       const refreshedSilver =
         parseSilverFromNodeList(dlg) ?? parseSilverFromNodeList(document) ?? currentSilver;
-      const targetQty = Math.floor((refreshedSilver - keepSilverAmount) / SILVER_EXCHANGE_UNIT_COST);
+      const targetQty = Math.ceil((refreshedSilver - keepSilverAmount) / SILVER_EXCHANGE_UNIT_COST);
 
       if (targetQty < 1) {
         await sleepMs(200);
         closeNpcCounterDialog(dlg);
         origLog(
-          `[自動換幣] 目前銀兩 ${formatLargeNumber(refreshedSilver)} 扣除保留 ${formatLargeNumber(keepSilverAmount)} 後不足 10 萬（targetQty=${targetQty}），已關閉 NPC 介面`
+          `[自動換幣] 目前銀兩 ${formatLargeNumber(refreshedSilver)} 扣除保留 ${formatLargeNumber(keepSilverAmount)} 後無需兌換（targetQty=${targetQty}），已關閉 NPC 介面`
         );
         return true;
       }
@@ -2328,7 +2328,7 @@
 
       confirmBtn.click();
       origLog(
-        `[自動換幣] 銀兩 ${formatLargeNumber(refreshedSilver)}（保留 ${formatLargeNumber(keepSilverAmount)}），兌換 ${finalQty} 枚娛樂幣`
+        `[自動換幣] 銀兩 ${formatLargeNumber(refreshedSilver)}（保留 ${formatLargeNumber(keepSilverAmount)}），無條件進位兌換 ${finalQty} 枚娛樂幣`
       );
       await sleepMs(300);
       closeNpcCounterDialog(dlg);

@@ -1,4 +1,4 @@
-// 版本v25
+// 版本v26
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -24,7 +24,7 @@
   const FLOOR_MIN = 1;
   const FLOOR_MAX = 501;
   const FLOOR_STEP = 5;
-  const DEFAULT_FLOOR = 146;
+  const DEFAULT_FLOOR = 96;
   const DEFAULT_RETREAT_TARGET_FLOOR = 100;
   const HIGHEST_FLOOR_DETECT_DELAY_MS = 2000;
 
@@ -443,15 +443,33 @@
     };
   };
 
-  const formatWanSilver = (num) => {
+  const formatLargeNumber = (num) => {
     const n = Math.floor(Number(num) || 0);
     if (n < 10000) {
       return `${n}`;
     }
-    const wan = Math.floor(n / 10000);
-    const remainder = n % 10000;
-    return remainder === 0 ? `${wan}萬` : `${wan}萬${remainder}`;
+    if (n < 100000000) {
+      const wan = Math.floor(n / 10000);
+      const remainder = n % 10000;
+      return remainder === 0 ? `${wan}萬` : `${wan}萬${remainder}`;
+    }
+    const yi = Math.floor(n / 100000000);
+    const afterYi = n % 100000000;
+    if (afterYi === 0) {
+      return `${yi}億`;
+    }
+    if (afterYi < 10000) {
+      return `${yi}億${afterYi}`;
+    }
+    const wan = Math.floor(afterYi / 10000);
+    const remWan = afterYi % 10000;
+    if (remWan === 0) {
+      return `${yi}億${wan}萬`;
+    }
+    return `${yi}億${wan}萬${remWan}`;
   };
+
+  const formatWanSilver = (num) => formatLargeNumber(num);
 
   const getSilverRateText = () => {
     const seconds = parseHudSeconds();
@@ -543,7 +561,7 @@
     const safePct = pctInt !== null ? pctInt : 0;
     const hpPairText =
       curHp !== null && maxHp !== null
-        ? `${curHp} / ${maxHp}`
+        ? `${formatLargeNumber(curHp)} / ${formatLargeNumber(maxHp)}`
         : available
           ? `${safePct}%`
           : '未在戰鬥中';
@@ -594,8 +612,8 @@
       return { active: false };
     }
 
-    const curFormatted = curHp !== null && Number.isFinite(curHp) ? formatWanSilver(curHp) : '0';
-    const maxFormatted = maxHp !== null && Number.isFinite(maxHp) ? formatWanSilver(maxHp) : '0';
+    const curFormatted = curHp !== null && Number.isFinite(curHp) ? formatLargeNumber(curHp) : '0';
+    const maxFormatted = maxHp !== null && Number.isFinite(maxHp) ? formatLargeNumber(maxHp) : '0';
 
     return {
       active: true,
@@ -2661,7 +2679,7 @@
   spaceIntervalInput.min = String(MIN_SPACE_INTERVAL_MS);
   spaceIntervalInput.step = '50';
   spaceIntervalInput.value = String(spaceIntervalMs);
-  spaceIntervalInput.title = '最低 100 毫秒，預設 1350 毫秒';
+  spaceIntervalInput.title = '最低 100 毫秒，預設 1700 毫秒';
   spaceIntervalInput.style.cssText = numberInputStyle;
 
   spaceIntervalRow.append(spaceIntervalLabel, spaceIntervalInput);
@@ -2876,7 +2894,8 @@
       `空白：${spaceIntervalMs}ms\n` +
       `方向：${arrowDisplay} (${stepHoldMs}ms)\n` +
       `${settlementLine}\n` +
-      `再戰：${replayCount}次｜死亡：${deathCount}次｜超時：${timeoutCount}次｜低血量：${lowHpRetreatCount}次`;
+      `再戰：${replayCount}次｜死亡：${deathCount}次\n` +
+      `超時：${timeoutCount}次｜低血量：${lowHpRetreatCount}次`;
   };
 
   const renderButtons = (inTown = isInTown()) => {

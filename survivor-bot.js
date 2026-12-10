@@ -37,8 +37,8 @@
     RIGHT: '→'
   };
 
-  const MIN_ARROW_HOLD_MS = 500;
-  const DEFAULT_ARROW_HOLD_MS = 700;
+  const MIN_ARROW_HOLD_MS = 300;
+  const DEFAULT_ARROW_HOLD_MS = 500;
 
   const MIN_SPACE_INTERVAL_MS = 100;
   const DEFAULT_SPACE_INTERVAL_MS = 1350;
@@ -2974,7 +2974,7 @@
   spaceIntervalInput.min = String(MIN_SPACE_INTERVAL_MS);
   spaceIntervalInput.step = '50';
   spaceIntervalInput.value = String(spaceIntervalMs);
-  spaceIntervalInput.title = '最低 100 毫秒，預設 1700 毫秒';
+  spaceIntervalInput.title = '最低 100 毫秒，預設 1350 毫秒';
   spaceIntervalInput.style.cssText = numberInputStyle;
 
   spaceIntervalRow.append(spaceIntervalLabel, spaceIntervalInput);
@@ -3024,7 +3024,7 @@
   durationInput.min = String(MIN_ARROW_HOLD_MS);
   durationInput.step = '50';
   durationInput.value = String(stepHoldMs);
-  durationInput.title = '最低 500 毫秒，預設 700 毫秒';
+  durationInput.title = '最低 300 毫秒，預設 500 毫秒';
   durationInput.style.cssText = numberInputStyle;
 
   durationRow.append(durationLabel, durationInput);

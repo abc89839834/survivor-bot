@@ -1146,8 +1146,6 @@
   let wasInTown = false;
   let clickedFloorInTown = false;
   let clickedTowerInTown = false;
-  let clickedStationInTown = false;
-  let waitingStationDisappear = false;
   let lastTownActionAt = 0;
   let awaitingDungeonEntry = false;
   let dungeonKeyStartTimer = null;
@@ -2010,25 +2008,12 @@
 
   const executeTownClickSteps = () => {
     const now = Date.now();
-    const stationBtn = findStationButton();
+    if (now - lastTownActionAt < TOWN_CLICK_COOLDOWN_MS) return;
+
     const floorBtn = findSelectedFloorButton();
     const towerBtn = findTowerCandidate();
 
-    // 若已點過出擊按鈕且出擊按鈕仍在畫面上：
-    // 等出擊按鈕消失，且仍在主城，才繼續執行後續動作（除非起始層數按鈕及登塔挑戰按鈕皆未出現）
-    if (waitingStationDisappear && stationBtn) {
-      if (!floorBtn && !towerBtn) {
-        waitingStationDisappear = false;
-        clickedStationInTown = false;
-      } else {
-        return;
-      }
-    } else if (waitingStationDisappear && !stationBtn) {
-      waitingStationDisappear = false;
-    }
-
-    if (now - lastTownActionAt < TOWN_CLICK_COOLDOWN_MS) return;
-
+    // 1. 若有起始層數按鈕，先點層數並接著點登塔挑戰
     if (floorBtn && !clickedFloorInTown) {
       if (isHighestFloorMode()) {
         if (highestFloorReadyAt > now) return;
@@ -2054,31 +2039,34 @@
 
     clearHighestFloorDelay();
 
-    if (clickTowerChallengeIfPresent()) {
+    // 2. 持續判斷是否有出現起始層數按鈕或登塔挑戰按鈕：如有，就點擊登塔挑戰按鈕
+    if ((floorBtn || towerBtn) && clickTowerChallengeIfPresent()) {
       lastTownActionAt = now;
       markAwaitingDungeonEntry();
       origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
       return;
     }
 
-    // 出擊按鈕出現且尚未點過（或無起始層數按鈕及登塔挑戰按鈕）時，只點一次出擊按鈕
-    if (stationBtn && !clickedStationInTown) {
+    // 3. 若沒有出現起始層數按鈕及登塔挑戰按鈕，才點擊驛站出擊按鈕
+    const stationBtn = findStationButton();
+    if (stationBtn) {
       lastTownActionAt = now;
-      clickedStationInTown = true;
-      waitingStationDisappear = true;
       clickedFloorInTown = false;
       dispatchFullClick(stationBtn);
-      origLog('[進塔] 已點擊出擊按鈕一次，等待出擊按鈕消失並確認仍在主城');
       setTimeout(() => {
         if (!townAutoPref || !isInTown()) return;
-        if (findStationButton()) return;
-        waitingStationDisappear = false;
         const nextFloorBtn = findSelectedFloorButton();
         if (nextFloorBtn && !clickedFloorInTown) {
           if (isHighestFloorMode()) {
             executeTownClickSteps();
           } else {
             clickFloorAndTower(nextFloorBtn, Date.now());
+          }
+        } else if (findTowerCandidate()) {
+          if (clickTowerChallengeIfPresent()) {
+            lastTownActionAt = Date.now();
+            markAwaitingDungeonEntry();
+            origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
           }
         }
       }, POST_STATION_FOLLOWUP_MS);
@@ -2145,8 +2133,6 @@
       wasInTown = false;
       clickedFloorInTown = false;
       clickedTowerInTown = false;
-      clickedStationInTown = false;
-      waitingStationDisappear = false;
       clearTownWaitTimer();
       if (dungeonKeyStartReadyAt > Date.now() || dungeonKeyStartTimer !== null) {
         syncKeyOutputs(true);
@@ -2176,8 +2162,6 @@
       wasInTown = true;
       clickedFloorInTown = false;
       clickedTowerInTown = false;
-      clickedStationInTown = false;
-      waitingStationDisappear = false;
       scheduleTownEntryDelay();
       return;
     }
@@ -2710,7 +2694,7 @@
       const remainKeySec = Math.max(0.1, (dungeonKeyStartReadyAt - Date.now()) / 1000).toFixed(1);
       locText = `已進副本（${remainKeySec}s 啟動按鍵）`;
     } else if (inTown) {
-      if (awaitingDungeonEntry || waitingStationDisappear) {
+      if (awaitingDungeonEntry) {
         locText = '主城（等待出擊按鈕消失）';
       } else if (townAutoPref && townReadyAt > Date.now()) {
         const remainTownSec = Math.max(0.1, (townReadyAt - Date.now()) / 1000).toFixed(1);

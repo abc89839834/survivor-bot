@@ -1,4 +1,4 @@
-// 版本v27
+// 版本v28
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -2347,7 +2347,7 @@
     if (exchangeInProgress) return;
     if (now - lastTownActionAt < TOWN_CLICK_COOLDOWN_MS) return;
 
-    if (!exchangeCheckDoneForCurrentTownVisit && now - lastExchangeCheckAt >= 2000) {
+    if (!exchangeCheckDoneForCurrentTownVisit) {
       lastExchangeCheckAt = now;
       exchangeCheckDoneForCurrentTownVisit = true;
       runPostDungeonSilverCheckAndExchange().then((canProceed) => {
@@ -3292,13 +3292,14 @@
     } else {
       exchangeCheckDoneForCurrentTownVisit = false;
       townEntryBlockedBySilverCap = false;
+      lastExchangeCheckAt = 0;
       firstEntryAfterAutoOnPending = true;
       startTotalRunTimerIfNeeded();
       if (isInTown()) {
         wasInTown = true;
         clickedFloorInTown = false;
-        clickedStationInTown = false;
-        waitingStationDisappear = false;
+        clickedTowerInTown = false;
+        clearTownWaitTimer();
         scheduleTownEntryDelay();
       } else {
         // 若開啟自動進塔當下已在副本內，立即觸發首次自動開啟

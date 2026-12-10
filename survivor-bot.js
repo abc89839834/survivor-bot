@@ -1,4 +1,4 @@
-// 版本v24-1
+// 版本v25
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -24,7 +24,7 @@
   const FLOOR_MIN = 1;
   const FLOOR_MAX = 501;
   const FLOOR_STEP = 5;
-  const DEFAULT_FLOOR = 96;
+  const DEFAULT_FLOOR = 146;
   const DEFAULT_RETREAT_TARGET_FLOOR = 100;
   const HIGHEST_FLOOR_DETECT_DELAY_MS = 2000;
 
@@ -358,6 +358,24 @@
     return parseInt(match[1].replace(/,/g, ''), 10);
   };
 
+  let cachedWalletSilver = null;
+
+  const parseWalletSilver = () => {
+    const chips = Array.from(document.querySelectorAll('.meta-pill-chip'));
+    for (let i = 0; i < chips.length; i++) {
+      const txt = (chips[i].textContent || '').replace(/\s+/g, ' ').trim();
+      const match = txt.match(/銀兩\s*[：:]?\s*([\d,]+)/);
+      if (match) {
+        const val = parseInt(match[1].replace(/,/g, ''), 10);
+        if (Number.isFinite(val)) {
+          cachedWalletSilver = val;
+          return val;
+        }
+      }
+    }
+    return cachedWalletSilver;
+  };
+
   const getRawWaveOrCalloutText = () => {
     const waveEl = document.querySelector('#hud-wave');
     if (waveEl && isElementVisible(waveEl)) {
@@ -598,6 +616,7 @@
   let elBlackSilverRolling = null;
   let elBlackSilverRun = null;
   let elBlackSilverTotal = null;
+  let elBlackSilverWallet = null;
   let elBlackPlayerName = null;
   let elBlackPlayerOrbLiquid = null;
   let elBlackPlayerHpText = null;
@@ -762,9 +781,10 @@
         <div style="font-size:15px;color:#94a3b8;font-weight:600;">銀兩收益統計</div>
         <div id="__bs_silver_overall__" style="font-size:28px;font-weight:800;color:#fbbf24;margin-top:4px;line-height:1.2;">0銀兩/每分鐘</div>
         <div id="__bs_silver_rolling__" style="font-size:16px;font-weight:700;color:#38bdf8;margin-top:3px;line-height:1.25;">近 1 分鐘：0銀兩/每分鐘</div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid #1e293b;">
-          <div style="font-size:15px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">單次副本：<span id="__bs_silver_run__" style="color:#fde047;">0</span></div>
-          <div style="font-size:15px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">累計總銀兩：<span id="__bs_silver_total__" style="color:#4ade80;">0</span></div>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;padding-top:6px;border-top:1px solid #1e293b;">
+          <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">單次副本：<span id="__bs_silver_run__" style="color:#fde047;">0</span></div>
+          <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">累計總銀兩：<span id="__bs_silver_total__" style="color:#4ade80;">0</span></div>
+          <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">身上銀兩：<span id="__bs_silver_wallet__" style="color:#f59e0b;">--</span></div>
         </div>
       </div>
 
@@ -819,6 +839,7 @@
     elBlackSilverRolling = overlay.querySelector('#__bs_silver_rolling__');
     elBlackSilverRun = overlay.querySelector('#__bs_silver_run__');
     elBlackSilverTotal = overlay.querySelector('#__bs_silver_total__');
+    elBlackSilverWallet = overlay.querySelector('#__bs_silver_wallet__');
     elBlackPlayerName = overlay.querySelector('#__bs_player_name__');
     elBlackPlayerOrbLiquid = overlay.querySelector('#__bs_player_orb_liquid__');
     elBlackPlayerHpText = overlay.querySelector('#__bs_player_hp_text__');
@@ -874,8 +895,12 @@
     if (elBlackLowHpCount) elBlackLowHpCount.textContent = `${lowHpRetreatCount}次`;
     if (elBlackSilverOverall) elBlackSilverOverall.textContent = overallText;
     if (elBlackSilverRolling) elBlackSilverRolling.textContent = rollingText;
+    const walletSilver = parseWalletSilver();
     if (elBlackSilverRun) elBlackSilverRun.textContent = formatWanSilver(silverStats.currentRunSilver);
     if (elBlackSilverTotal) elBlackSilverTotal.textContent = formatWanSilver(silverStats.totalSilver);
+    if (elBlackSilverWallet) {
+      elBlackSilverWallet.textContent = walletSilver !== null ? formatWanSilver(walletSilver) : '--';
+    }
 
     const playerName = parsePlayerName();
     if (elBlackPlayerName) {
@@ -950,6 +975,7 @@
     }
 
     parsePlayerName();
+    parseWalletSilver();
     trackAndGetSilverStats(isInTown());
     updateBlackScreenStats(Date.now());
   };
@@ -2322,23 +2348,38 @@
   ].join(';');
 
   const title = document.createElement('span');
-  title.textContent = '⠿ 目迷目迷目艮';
+  title.textContent = '⠿ 主控台';
   title.style.cssText = 'font-weight: 700; font-size: 18pt; line-height: 1.15; white-space: nowrap;';
 
   const controls = document.createElement('div');
   controls.style.cssText = 'display:flex;align-items:center;gap:4px;flex-shrink:0;';
 
+  const headerActionBtnStyle = [
+    'background: transparent',
+    'color: #9ca3af',
+    'border: none',
+    'cursor: pointer',
+    'font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+    'font-size: 20pt',
+    'font-weight: 700',
+    'line-height: 1',
+    'width: 34px',
+    'height: 34px',
+    'display: inline-flex',
+    'align-items: center',
+    'justify-content: center',
+    'padding: 0'
+  ].join(';');
+
   const minimizeBtn = document.createElement('button');
-  minimizeBtn.textContent = '-';
+  minimizeBtn.textContent = '－';
   minimizeBtn.title = '收合/展開';
-  minimizeBtn.style.cssText =
-    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:18pt;line-height:1;padding:2px 6px;';
+  minimizeBtn.style.cssText = headerActionBtnStyle;
 
   const closeBtn = document.createElement('button');
   closeBtn.textContent = '✕';
   closeBtn.title = '停止所有功能、還原碼表並移除';
-  closeBtn.style.cssText =
-    'background:transparent;color:#9ca3af;border:none;cursor:pointer;font-size:18pt;line-height:1;padding:2px 6px;';
+  closeBtn.style.cssText = headerActionBtnStyle;
 
   controls.append(minimizeBtn, closeBtn);
   header.append(title, controls);
@@ -2710,7 +2751,15 @@
   returnTownBtn.style.cssText = btnStyle;
 
   const blackScreenBtn = document.createElement('button');
-  blackScreenBtn.style.cssText = btnStyle;
+  blackScreenBtn.style.cssText = [
+    btnStyle,
+    'min-height: 52px',
+    'padding: 12px 8px',
+    'font-size: 13px',
+    'display: flex',
+    'align-items: center',
+    'justify-content: center'
+  ].join(';');
 
   const renderBlackScreenButton = () => {
     if (blackScreenEnabled) {
@@ -2976,7 +3025,7 @@
     collapsed = !collapsed;
     body.style.display = collapsed ? 'none' : 'flex';
     header.style.marginBottom = collapsed ? '0' : '8px';
-    minimizeBtn.textContent = collapsed ? '+' : '-';
+    minimizeBtn.textContent = collapsed ? '＋' : '－';
   });
 
   const cleanup = () => {
@@ -3078,8 +3127,8 @@
     arrowBtn,
     durationRow,
     returnTownBtn,
-    blackScreenBtn,
     erudaBtn,
+    blackScreenBtn,
     statusText
   );
   panel.append(header, body);

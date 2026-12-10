@@ -1,4 +1,4 @@
-// 版本v21
+// 版本v22
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -55,7 +55,7 @@
   const TOWN_CLICK_COOLDOWN_MS = 250;
   const TOWN_ENTRY_DELAY_MS = 500;
   const POST_STATION_FOLLOWUP_MS = 250;
-  const TOWN_POST_LAUNCH_WAIT_MS = 10000;
+  const DUNGEON_KEY_START_DELAY_MS = 500;
   const RETREAT_STEP_INTERVAL_MS = 1000;
   const RETREAT_COOLDOWN_MS = 5000;
 
@@ -478,6 +478,22 @@
     return `近 1 分鐘：${formatWanSilver(rollingRate)}銀兩/每分鐘`;
   };
 
+  let cachedPlayerName = '';
+
+  const parsePlayerName = () => {
+    const nameEl =
+      document.querySelector('#profile-identity-card .identity-locked-name') ||
+      document.querySelector('.identity-locked-name');
+    if (nameEl) {
+      const txt = (nameEl.textContent || '').replace(/\s+/g, ' ').trim();
+      if (txt) {
+        cachedPlayerName = txt;
+        return txt;
+      }
+    }
+    return cachedPlayerName || '未知俠客';
+  };
+
   const parsePlayerHpInfo = () => {
     const hpTextEl = document.querySelector('#hud-hp-text');
     const hpFillEl = document.querySelector('#hud-hp-fill');
@@ -579,9 +595,9 @@
   let elBlackSilverRolling = null;
   let elBlackSilverRun = null;
   let elBlackSilverTotal = null;
+  let elBlackPlayerName = null;
   let elBlackPlayerOrbLiquid = null;
   let elBlackPlayerHpText = null;
-  let elBlackPlayerHpPct = null;
   let elBlackFloorLine1 = null;
   let elBlackFloorLine2 = null;
   let elBlackFloorLine3 = null;
@@ -713,17 +729,22 @@
           <div id="__bs_total_runtime__" style="font-size:20px;font-weight:800;color:#38bdf8;margin-top:2px;line-height:1.15;white-space:nowrap;">00:00:00</div>
         </div>
 
-        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;">
-          <div style="font-size:15px;color:#94a3b8;font-weight:600;">再戰次數</div>
-          <div id="__bs_replay_count__" style="font-size:28px;font-weight:800;color:#34d399;margin-top:4px;line-height:1.15;white-space:nowrap;">0 次</div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;">
-            <div>
-              <div style="font-size:12px;color:#94a3b8;font-weight:600;">死亡次數</div>
-              <div id="__bs_death_count__" style="font-size:18px;font-weight:800;color:#f87171;margin-top:1px;line-height:1.15;white-space:nowrap;">0 次</div>
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;justify-content:center;">
+          <div style="font-size:14px;color:#94a3b8;font-weight:600;margin-bottom:8px;">戰績次數統計</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;white-space:nowrap;">
+            <div style="display:flex;flex-direction:column;align-items:center;flex:1;">
+              <span style="font-size:12px;color:#94a3b8;font-weight:600;">再戰</span>
+              <span id="__bs_replay_count__" style="font-size:20px;font-weight:800;color:#34d399;margin-top:2px;line-height:1.15;">0次</span>
             </div>
-            <div>
-              <div style="font-size:12px;color:#94a3b8;font-weight:600;">超時次數</div>
-              <div id="__bs_timeout_count__" style="font-size:18px;font-weight:800;color:#fbbf24;margin-top:1px;line-height:1.15;white-space:nowrap;">0 次</div>
+            <span style="color:#475569;font-size:20px;font-weight:700;">｜</span>
+            <div style="display:flex;flex-direction:column;align-items:center;flex:1;">
+              <span style="font-size:12px;color:#94a3b8;font-weight:600;">死亡</span>
+              <span id="__bs_death_count__" style="font-size:20px;font-weight:800;color:#f87171;margin-top:2px;line-height:1.15;">0次</span>
+            </div>
+            <span style="color:#475569;font-size:20px;font-weight:700;">｜</span>
+            <div style="display:flex;flex-direction:column;align-items:center;flex:1;">
+              <span style="font-size:12px;color:#94a3b8;font-weight:600;">超時</span>
+              <span id="__bs_timeout_count__" style="font-size:20px;font-weight:800;color:#fbbf24;margin-top:2px;line-height:1.15;">0次</span>
             </div>
           </div>
         </div>
@@ -746,27 +767,27 @@
         <div id="__bs_floor_line3__" style="font-size:22px;font-weight:700;color:#38bdf8;margin-top:3px;line-height:1.2;min-height:24px;"></div>
       </div>
 
-      <div id="__bs_player_hp_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:10px 16px;display:flex;align-items:center;justify-content:center;">
-        <div id="__bs_player_orb__" style="position:relative;width:104px;height:104px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #2b0909 0%, #120404 70%, #090202 100%);border:3px solid #7f1d1d;box-shadow:0 0 18px rgba(220,38,38,0.45), inset 0 0 16px rgba(0,0,0,0.95);overflow:hidden;flex-shrink:0;">
-          <div id="__bs_player_orb_liquid__" style="position:absolute;left:0;right:0;bottom:0;height:100%;background:radial-gradient(circle at 38% 24%, #ff4d4d 0%, #dc2626 42%, #7f1d1d 85%, #450a0a 100%);box-shadow:inset 0 6px 14px rgba(255,180,180,0.45), 0 -2px 10px rgba(248,113,113,0.75);transition:height 0.25s ease;"></div>
-          <div style="position:absolute;top:14px;left:22px;width:24px;height:14px;border-radius:50%;background:radial-gradient(circle, rgba(255,255,255,0.65) 0%, rgba(255,255,255,0) 75%);transform:rotate(-22deg);pointer-events:none;"></div>
-          <div style="position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 14px rgba(0,0,0,0.85);pointer-events:none;"></div>
-          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:4px;pointer-events:none;">
-            <span id="__bs_player_hp_pct__" style="font-size:20px;font-weight:900;color:#ffffff;text-shadow:0 1px 3px #000, 0 0 6px #000;line-height:1.1;">100%</span>
-            <span id="__bs_player_hp_text__" style="font-size:11px;font-weight:700;color:#fee2e2;text-shadow:0 1px 2px #000;margin-top:2px;line-height:1.1;white-space:nowrap;">2200 / 2200</span>
+      <div id="__bs_boss_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;display:flex;align-items:center;gap:14px;">
+        <div id="__bs_player_hp_box__" style="display:flex;flex-direction:column;align-items:center;justify-content:center;flex-shrink:0;min-width:112px;max-width:136px;">
+          <div id="__bs_player_name__" style="font-size:13px;font-weight:800;color:#f8fafc;margin-bottom:6px;line-height:1.2;text-align:center;max-width:136px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">未知俠客</div>
+          <div id="__bs_player_orb__" style="position:relative;width:86px;height:86px;border-radius:50%;background:radial-gradient(circle at 35% 30%, #2b0909 0%, #120404 70%, #090202 100%);border:3px solid #7f1d1d;box-shadow:0 0 16px rgba(220,38,38,0.45), inset 0 0 14px rgba(0,0,0,0.95);overflow:hidden;flex-shrink:0;">
+            <div id="__bs_player_orb_liquid__" style="position:absolute;left:0;right:0;bottom:0;height:100%;background:radial-gradient(circle at 38% 24%, #ff4d4d 0%, #dc2626 42%, #7f1d1d 85%, #450a0a 100%);box-shadow:inset 0 6px 12px rgba(255,180,180,0.45), 0 -2px 8px rgba(248,113,113,0.75);transition:height 0.25s ease;"></div>
+            <div style="position:absolute;top:11px;left:18px;width:20px;height:11px;border-radius:50%;background:radial-gradient(circle, rgba(255,255,255,0.65) 0%, rgba(255,255,255,0) 75%);transform:rotate(-22deg);pointer-events:none;"></div>
+            <div style="position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 12px rgba(0,0,0,0.85);pointer-events:none;"></div>
           </div>
+          <div id="__bs_player_hp_text__" style="font-size:13px;font-weight:800;color:#fecaca;margin-top:6px;line-height:1.15;white-space:nowrap;text-align:center;">2200 / 2200</div>
         </div>
-      </div>
 
-      <div id="__bs_boss_card__" style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 16px;">
-        <div style="font-size:15px;color:#94a3b8;font-weight:600;margin-bottom:4px;">BOSS 資訊</div>
-        <div id="__bs_boss_name__" style="font-size:25px;font-weight:800;color:#94a3b8;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">當前無BOSS</div>
-        <div id="__bs_boss_bar_row__" style="display:none;align-items:center;gap:10px;margin-top:8px;">
-          <div style="position:relative;flex:1;height:34px;background:#18121a;border:1px solid #3f2229;border-radius:999px;overflow:hidden;">
-            <div id="__bs_boss_fill__" style="height:100%;width:0%;background:linear-gradient(90deg,#dc2626,#ef4444);transition:width 0.25s ease;"></div>
-            <span id="__bs_boss_hp_text__" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:800;color:#ffffff;text-shadow:0 1px 2px rgba(0,0,0,0.85);white-space:nowrap;padding:0 10px;"></span>
+        <div style="flex:1;min-width:0;border-left:1px solid #1e293b;padding-left:14px;">
+          <div style="font-size:15px;color:#94a3b8;font-weight:600;margin-bottom:4px;">BOSS 資訊</div>
+          <div id="__bs_boss_name__" style="font-size:23px;font-weight:800;color:#94a3b8;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">當前無BOSS</div>
+          <div id="__bs_boss_bar_row__" style="display:none;align-items:center;gap:8px;margin-top:8px;">
+            <div style="position:relative;flex:1;height:32px;background:#18121a;border:1px solid #3f2229;border-radius:999px;overflow:hidden;">
+              <div id="__bs_boss_fill__" style="height:100%;width:0%;background:linear-gradient(90deg,#dc2626,#ef4444);transition:width 0.25s ease;"></div>
+              <span id="__bs_boss_hp_text__" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;color:#ffffff;text-shadow:0 1px 2px rgba(0,0,0,0.85);white-space:nowrap;padding:0 8px;"></span>
+            </div>
+            <span id="__bs_boss_pct_text__" style="min-width:52px;text-align:right;font-size:20px;font-weight:800;color:#f87171;white-space:nowrap;">0%</span>
           </div>
-          <span id="__bs_boss_pct_text__" style="min-width:58px;text-align:right;font-size:22px;font-weight:800;color:#f87171;white-space:nowrap;">0%</span>
         </div>
       </div>
 
@@ -789,9 +810,9 @@
     elBlackSilverRolling = overlay.querySelector('#__bs_silver_rolling__');
     elBlackSilverRun = overlay.querySelector('#__bs_silver_run__');
     elBlackSilverTotal = overlay.querySelector('#__bs_silver_total__');
+    elBlackPlayerName = overlay.querySelector('#__bs_player_name__');
     elBlackPlayerOrbLiquid = overlay.querySelector('#__bs_player_orb_liquid__');
     elBlackPlayerHpText = overlay.querySelector('#__bs_player_hp_text__');
-    elBlackPlayerHpPct = overlay.querySelector('#__bs_player_hp_pct__');
     elBlackFloorLine1 = overlay.querySelector('#__bs_floor_line1__');
     elBlackFloorLine2 = overlay.querySelector('#__bs_floor_line2__');
     elBlackFloorLine3 = overlay.querySelector('#__bs_floor_line3__');
@@ -838,23 +859,26 @@
 
     if (elBlackTimer) elBlackTimer.textContent = timerInfo.displayText;
     if (elBlackTotalRuntime) elBlackTotalRuntime.textContent = getTotalRunDurationText();
-    if (elBlackReplayCount) elBlackReplayCount.textContent = `${replayCount} 次`;
-    if (elBlackDeathCount) elBlackDeathCount.textContent = `${deathCount} 次`;
-    if (elBlackTimeoutCount) elBlackTimeoutCount.textContent = `${timeoutCount} 次`;
+    if (elBlackReplayCount) elBlackReplayCount.textContent = `${replayCount}次`;
+    if (elBlackDeathCount) elBlackDeathCount.textContent = `${deathCount}次`;
+    if (elBlackTimeoutCount) elBlackTimeoutCount.textContent = `${timeoutCount}次`;
     if (elBlackSilverOverall) elBlackSilverOverall.textContent = overallText;
     if (elBlackSilverRolling) elBlackSilverRolling.textContent = rollingText;
     if (elBlackSilverRun) elBlackSilverRun.textContent = formatWanSilver(silverStats.currentRunSilver);
     if (elBlackSilverTotal) elBlackSilverTotal.textContent = formatWanSilver(silverStats.totalSilver);
 
+    const playerName = parsePlayerName();
+    if (elBlackPlayerName) {
+      elBlackPlayerName.textContent = playerName;
+    }
+
     const playerHp = parsePlayerHpInfo();
-    if (elBlackPlayerOrbLiquid && elBlackPlayerHpPct && elBlackPlayerHpText) {
+    if (elBlackPlayerOrbLiquid && elBlackPlayerHpText) {
       if (!playerHp.available || inTownNow) {
         elBlackPlayerOrbLiquid.style.height = inTownNow ? '100%' : '0%';
-        elBlackPlayerHpPct.textContent = inTownNow ? '主城' : '--';
-        elBlackPlayerHpText.textContent = inTownNow ? '安全區' : '未在戰鬥中';
+        elBlackPlayerHpText.textContent = inTownNow ? '主城安全區' : '未在戰鬥中';
       } else {
         elBlackPlayerOrbLiquid.style.height = `${playerHp.percentInt}%`;
-        elBlackPlayerHpPct.textContent = `${playerHp.percentInt}%`;
         elBlackPlayerHpText.textContent = playerHp.hpPairText;
       }
     }
@@ -915,6 +939,7 @@
       }
     }
 
+    parsePlayerName();
     trackAndGetSilverStats(isInTown());
     updateBlackScreenStats(Date.now());
   };
@@ -1122,7 +1147,9 @@
   let clickedFloorInTown = false;
   let clickedTowerInTown = false;
   let lastTownActionAt = 0;
-  let postLaunchWaitUntil = 0;
+  let awaitingDungeonEntry = false;
+  let dungeonKeyStartTimer = null;
+  let dungeonKeyStartReadyAt = 0;
 
   let mainLoopTimer = null;
   let currentScanIntervalMs = 0;
@@ -1453,14 +1480,20 @@
     );
   };
 
-  const isInTown = () => {
+  const isStationButtonPresent = () => Boolean(findStationButton());
+
+  const hasLeftTownByDoubleCheck = () => {
+    // 第一重：偵測出擊按鈕（#btn-town-battle / 驛站長・出擊）是否已消失
+    if (isStationButtonPresent()) return false;
+    // 第二重：用原本的主城元素偵測方式進行雙重確認
     const hud = document.getElementById('town-hud-layer');
-    if (hud && isRenderedOnScreen(hud)) return true;
-    if (findStationButton()) return true;
-    if (findSelectedFloorButton()) return true;
-    if (findTowerCandidate()) return true;
-    return false;
+    if (hud && isRenderedOnScreen(hud)) return false;
+    if (findSelectedFloorButton()) return false;
+    if (findTowerCandidate()) return false;
+    return true;
   };
+
+  const isInTown = () => !hasLeftTownByDoubleCheck();
 
   const stopSpaceHold = () => {
     spaceRunning = false;
@@ -1859,12 +1892,19 @@
     }, RESULT_CLICK_DELAY_MS);
   };
 
+  const clearDungeonKeyStartDelay = () => {
+    if (dungeonKeyStartTimer !== null) {
+      clearTimeout(dungeonKeyStartTimer);
+      dungeonKeyStartTimer = null;
+    }
+    dungeonKeyStartReadyAt = 0;
+  };
+
   const restoreKeysAfterSettlementIfNeeded = () => {
     if (preSettlementKeySnapshot === null) return;
     spaceEnabled = Boolean(preSettlementKeySnapshot.spaceEnabled);
     arrowEnabled = Boolean(preSettlementKeySnapshot.arrowEnabled);
     preSettlementKeySnapshot = null;
-    postLaunchWaitUntil = 0;
   };
 
   const checkSettlementScreen = (now = Date.now()) => {
@@ -1949,8 +1989,8 @@
     clearHighestFloorDelay();
   };
 
-  const startPostLaunchWait = (now = Date.now()) => {
-    postLaunchWaitUntil = now + TOWN_POST_LAUNCH_WAIT_MS;
+  const markAwaitingDungeonEntry = () => {
+    awaitingDungeonEntry = true;
     clearTownWaitTimer();
   };
 
@@ -1960,15 +2000,14 @@
     dispatchFullClick(floorBtn);
     clickedFloorInTown = true;
     if (clickTowerChallengeIfPresent()) {
-      startPostLaunchWait(now);
-      origLog('[進塔] 已點擊登塔挑戰，等待 10 秒再判斷有無進塔');
+      markAwaitingDungeonEntry();
+      origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
     }
     return true;
   };
 
   const executeTownClickSteps = () => {
     const now = Date.now();
-    if (now < postLaunchWaitUntil) return;
     if (now - lastTownActionAt < TOWN_CLICK_COOLDOWN_MS) return;
 
     const floorBtn = findSelectedFloorButton();
@@ -1981,7 +2020,7 @@
             highestFloorDelayTimer = null;
             highestFloorReadyAt = 0;
             const latestBtn = findHighestFloorButton();
-            if (townAutoPref && isInTown() && latestBtn && Date.now() >= postLaunchWaitUntil) {
+            if (townAutoPref && isInTown() && latestBtn) {
               clickFloorAndTower(latestBtn, Date.now());
             }
             updateStatus();
@@ -1999,8 +2038,8 @@
 
     if (clickTowerChallengeIfPresent()) {
       lastTownActionAt = now;
-      startPostLaunchWait(now);
-      origLog('[進塔] 已點擊登塔挑戰，等待 10 秒再判斷有無進塔');
+      markAwaitingDungeonEntry();
+      origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
       return;
     }
 
@@ -2010,7 +2049,7 @@
       clickedFloorInTown = false;
       dispatchFullClick(stationBtn);
       setTimeout(() => {
-        if (!townAutoPref || !isInTown() || Date.now() < postLaunchWaitUntil) return;
+        if (!townAutoPref || !isInTown()) return;
         const nextFloorBtn = findSelectedFloorButton();
         if (nextFloorBtn && !clickedFloorInTown) {
           if (isHighestFloorMode()) {
@@ -2053,39 +2092,47 @@
   };
 
   const stepTownAutomation = () => {
-    const now = Date.now();
-    if (now < postLaunchWaitUntil) {
-      ensureScanLoopSpeed(true);
-      return;
-    }
-
     const inTown = isInTown();
     ensureScanLoopSpeed(inTown);
 
     if (!inTown) {
-      postLaunchWaitUntil = 0;
+      awaitingDungeonEntry = false;
       startTotalRunTimerIfNeeded();
       if (wasInTown) {
         settlementCountedForCurrentRun = false;
         retreatTriggeredForCurrentRun = false;
-        restoreKeysAfterSettlementIfNeeded();
-        if (townAutoPref && firstEntryAfterAutoOnPending) {
-          firstEntryAfterAutoOnPending = false;
-          preSettlementKeySnapshot = null;
-          spaceEnabled = true;
-          arrowEnabled = true;
-          origLog('[自動進塔] 首次進入副本，已自動開啟空白鍵與方向鍵');
-        }
+        clearDungeonKeyStartDelay();
+        dungeonKeyStartReadyAt = Date.now() + DUNGEON_KEY_START_DELAY_MS;
+        origLog('[進塔] 出擊按鈕已消失且雙重確認進入副本，500ms 後啟動按鍵');
+        dungeonKeyStartTimer = setTimeout(() => {
+          dungeonKeyStartTimer = null;
+          dungeonKeyStartReadyAt = 0;
+          if (isInTown()) return;
+          restoreKeysAfterSettlementIfNeeded();
+          if (townAutoPref && firstEntryAfterAutoOnPending) {
+            firstEntryAfterAutoOnPending = false;
+            preSettlementKeySnapshot = null;
+            spaceEnabled = true;
+            arrowEnabled = true;
+            origLog('[自動進塔] 首次進入副本（延遲 500ms），已自動開啟空白鍵與方向鍵');
+          }
+          syncKeyOutputs(false);
+        }, DUNGEON_KEY_START_DELAY_MS);
       }
       wasInTown = false;
       clickedFloorInTown = false;
       clickedTowerInTown = false;
       clearTownWaitTimer();
-      syncKeyOutputs(false);
+      if (dungeonKeyStartReadyAt > Date.now() || dungeonKeyStartTimer !== null) {
+        syncKeyOutputs(true);
+      } else {
+        syncKeyOutputs(false);
+      }
       return;
     }
 
     const justReturnedToTown = !wasInTown;
+    clearDungeonKeyStartDelay();
     clearResultPending();
     clearRetreatSequence();
     if (silverHistory.length > 0) silverHistory.length = 0;
@@ -2632,11 +2679,13 @@
     const scanSec = Math.round(getDungeonScanIntervalMs() / 1000);
     const checkSec = Math.round(getResultCheckIntervalMs() / 1000);
     let locText = `副本（${scanSec}s 節能）`;
-    if (Date.now() < postLaunchWaitUntil) {
-      const remainWaitSec = Math.max(0.1, (postLaunchWaitUntil - Date.now()) / 1000).toFixed(1);
-      locText = `登塔等待進塔（${remainWaitSec}s）`;
+    if (!inTown && (dungeonKeyStartReadyAt > Date.now() || dungeonKeyStartTimer !== null)) {
+      const remainKeySec = Math.max(0.1, (dungeonKeyStartReadyAt - Date.now()) / 1000).toFixed(1);
+      locText = `已進副本（${remainKeySec}s 啟動按鍵）`;
     } else if (inTown) {
-      if (townAutoPref && townReadyAt > Date.now()) {
+      if (awaitingDungeonEntry) {
+        locText = '主城（等待出擊按鈕消失）';
+      } else if (townAutoPref && townReadyAt > Date.now()) {
         const remainTownSec = Math.max(0.1, (townReadyAt - Date.now()) / 1000).toFixed(1);
         locText = `主城（${remainTownSec}s 進塔）`;
       } else {
@@ -2762,6 +2811,7 @@
     townAutoPref = !townAutoPref;
     if (!townAutoPref) {
       firstEntryAfterAutoOnPending = false;
+      awaitingDungeonEntry = false;
       clearTownWaitTimer();
     } else {
       firstEntryAfterAutoOnPending = true;
@@ -2834,9 +2884,10 @@
     safeThrottleEnabled = false;
     blackLogsDirty = false;
     preSettlementKeySnapshot = null;
-    postLaunchWaitUntil = 0;
+    awaitingDungeonEntry = false;
     speedEnabled = false;
     restoreSpeedOriginals();
+    clearDungeonKeyStartDelay();
     clearTownWaitTimer();
     clearResultPending();
     clearRetreatSequence();

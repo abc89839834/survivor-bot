@@ -1,4 +1,4 @@
-// 版本v29
+// 版本v30
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -37,8 +37,8 @@
     RIGHT: '→'
   };
 
-  const MIN_ARROW_HOLD_MS = 300;
-  const DEFAULT_ARROW_HOLD_MS = 500;
+  const MIN_ARROW_HOLD_MS = 500;
+  const DEFAULT_ARROW_HOLD_MS = 700;
 
   const MIN_SPACE_INTERVAL_MS = 100;
   const DEFAULT_SPACE_INTERVAL_MS = 1350;
@@ -260,9 +260,16 @@
   // --- 省電黑畫面與安全降載狀態 ---
   let blackScreenEnabled = false;
   let safeThrottleEnabled = false;
-  let blackLogsDirty = false;
-  const blackScreenLogs = [];
+  let blackScreenChatPreferredVisible = false;
+  let chatOriginalParent = null;
+  let chatOriginalNextSibling = null;
+  let elBlackChatSection = null;
+  let btnBlackChatToggle = null;
+  let elBlackChatMount = null;
   const silverHistory = [];
+
+  const CHAT_WIDGET_ID = 'town-chat-widget';
+  const CHAT_EMBED_STYLE_ID = '__survivor_black_chat_style__';
 
   // 再戰次數、死亡次數、超時次數、低血量撤離次數分開統計
   let replayCount = 0;
@@ -700,42 +707,155 @@
   let elBlackBossFill = null;
   let elBlackBossHpText = null;
   let elBlackBossPctText = null;
-  let elBlackLogs = null;
   let btnSafeThrottle = null;
 
-  const renderBlackLogs = () => {
-    if (!elBlackLogs) return;
-    elBlackLogs.innerHTML = blackScreenLogs
-      .map((item) => {
-        const color =
-          item.type === 'ERR' ? '#f87171' : item.type === 'WARN' ? '#fbbf24' : '#cbd5e1';
-        return `<div style="color:${color};">[${item.timeStr}] [${item.type}] ${item.msg.replace(/</g, '&lt;')}</div>`;
-      })
-      .join('');
-    elBlackLogs.scrollTop = elBlackLogs.scrollHeight;
-    blackLogsDirty = false;
+  const ensureBlackChatStyle = () => {
+    if (document.getElementById(CHAT_EMBED_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = CHAT_EMBED_STYLE_ID;
+    style.textContent = `
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible {
+        display: flex !important;
+        flex-direction: column !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        position: relative !important;
+        left: auto !important;
+        right: auto !important;
+        top: auto !important;
+        bottom: auto !important;
+        inset: auto !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        box-sizing: border-box !important;
+        margin: 0 !important;
+        z-index: 1 !important;
+        background: rgba(15, 23, 42, 0.96) !important;
+        border: 1px solid rgba(255, 210, 74, 0.45) !important;
+        border-radius: 10px !important;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important;
+      }
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible .town-chat-head,
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible #town-chat-tea-bar,
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible .town-chat-messages-wrap,
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible .town-chat-input-row,
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible #town-chat-hint {
+        display: flex !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+      }
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible .town-chat-messages-wrap {
+        flex: 1 1 auto !important;
+        min-height: 130px !important;
+        overflow: hidden !important;
+      }
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible #town-chat-messages {
+        display: block !important;
+        overflow-y: auto !important;
+        max-height: 26vh !important;
+        width: 100% !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
   };
 
-  const pushBlackLog = (type, args) => {
-    const msg = args
-      .map((a) => {
-        if (typeof a === 'string') return a;
-        try {
-          return JSON.stringify(a);
-        } catch {
-          return String(a);
-        }
-      })
-      .join(' ');
-    const safeMsg = msg.length > 320 ? `${msg.slice(0, 320)}...` : msg;
-    const timeStr = new Date().toLocaleTimeString('zh-TW', { hour12: false });
-    blackScreenLogs.push({ timeStr, type, msg: safeMsg });
-    while (blackScreenLogs.length > 40) blackScreenLogs.shift();
-    blackLogsDirty = true;
+  const renderBlackChatButton = () => {
+    if (!btnBlackChatToggle) return;
+    if (blackScreenChatPreferredVisible) {
+      btnBlackChatToggle.textContent = '茶館顯示/隱藏：顯示中（點此隱藏）';
+      btnBlackChatToggle.style.background = '#b45309';
+      btnBlackChatToggle.style.borderColor = '#fbbf24';
+      btnBlackChatToggle.style.color = '#fef3c7';
+    } else {
+      btnBlackChatToggle.textContent = '茶館顯示/隱藏：已隱藏（點此顯示）';
+      btnBlackChatToggle.style.background = '#1e293b';
+      btnBlackChatToggle.style.borderColor = '#475569';
+      btnBlackChatToggle.style.color = '#ffd24a';
+    }
+  };
 
-    // 僅在黑畫面開啟且未啟用安全降載時即時更新 DOM；安全降載時改由 1 秒週期批次更新
-    if (blackScreenEnabled && !safeThrottleEnabled) {
-      renderBlackLogs();
+  const restoreChatWidgetToTown = () => {
+    const widget = document.getElementById(CHAT_WIDGET_ID);
+    if (!widget) return;
+    widget.classList.remove('tm-black-embedded-visible', 'tm-detached-visible');
+    widget.style.removeProperty('display');
+    widget.style.removeProperty('width');
+    widget.style.removeProperty('max-width');
+    widget.style.removeProperty('position');
+    widget.style.removeProperty('left');
+    widget.style.removeProperty('bottom');
+
+    if (chatOriginalParent && elBlackChatMount && widget.parentElement === elBlackChatMount) {
+      if (chatOriginalNextSibling && chatOriginalNextSibling.parentElement === chatOriginalParent) {
+        chatOriginalParent.insertBefore(widget, chatOriginalNextSibling);
+      } else {
+        chatOriginalParent.appendChild(widget);
+      }
+    }
+    if (elBlackChatMount) {
+      elBlackChatMount.style.display = 'none';
+    }
+  };
+
+  const embedChatWidgetIntoBlackScreen = () => {
+    if (!blackScreenEnabled || !elBlackChatMount) return false;
+    const widget = document.getElementById(CHAT_WIDGET_ID);
+    if (!widget) return false;
+
+    ensureBlackChatStyle();
+    if (widget.parentElement !== elBlackChatMount) {
+      chatOriginalParent = widget.parentElement;
+      chatOriginalNextSibling = widget.nextSibling;
+      elBlackChatMount.appendChild(widget);
+    }
+
+    elBlackChatMount.style.display = 'block';
+    widget.hidden = false;
+    widget.removeAttribute('hidden');
+    widget.style.removeProperty('display');
+    widget.classList.remove('is-collapsed', 'collapsed', 'hidden', 'tm-forced-hidden');
+    widget.classList.add('tm-black-embedded-visible');
+
+    const subSelectors = [
+      '.town-chat-head',
+      '#btn-chat-online-toggle',
+      '#btn-chat-open-coop',
+      '#btn-chat-collapse',
+      '#town-chat-tea-bar',
+      '.town-chat-messages-wrap',
+      '#town-chat-messages',
+      '.town-chat-input-row',
+      '#town-chat-input',
+      '#btn-town-chat-send',
+      '#town-chat-hint'
+    ];
+    subSelectors.forEach((sel) => {
+      const el = widget.querySelector(sel);
+      if (el) {
+        el.hidden = false;
+        el.removeAttribute('hidden');
+        el.style.removeProperty('display');
+      }
+    });
+
+    const msgBox = widget.querySelector('#town-chat-messages');
+    if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+    return true;
+  };
+
+  const syncBlackChatState = () => {
+    renderBlackChatButton();
+    if (!blackScreenEnabled) {
+      restoreChatWidgetToTown();
+      return;
+    }
+    if (blackScreenChatPreferredVisible) {
+      embedChatWidgetIntoBlackScreen();
+    } else {
+      restoreChatWidgetToTown();
     }
   };
 
@@ -748,7 +868,6 @@
     try {
       fn(...args);
     } catch (_) {}
-    pushBlackLog(level, args);
   };
 
   console.log = (...args) => logToAllConsoles('LOG', args);
@@ -758,11 +877,11 @@
   const renderSafeThrottleButton = () => {
     if (!btnSafeThrottle) return;
     if (safeThrottleEnabled) {
-      btnSafeThrottle.textContent = '安全降載：開啟中（20s掃描＋批次日誌）';
+      btnSafeThrottle.textContent = '安全降載：開啟中（20s掃描）';
       btnSafeThrottle.style.background = '#0284c7';
       btnSafeThrottle.style.color = '#ffffff';
     } else {
-      btnSafeThrottle.textContent = '安全降載：已關閉（20s掃描＋批次日誌）';
+      btnSafeThrottle.textContent = '安全降載：已關閉（20s掃描）';
       btnSafeThrottle.style.background = '#1e293b';
       btnSafeThrottle.style.color = '#e2e8f0';
     }
@@ -773,9 +892,6 @@
     renderSafeThrottleButton();
     if (typeof ensureScanLoopSpeed === 'function' && typeof isInTown === 'function') {
       ensureScanLoopSpeed(isInTown());
-    }
-    if (blackScreenEnabled && blackLogsDirty) {
-      renderBlackLogs();
     }
     if (typeof updateStatus === 'function') {
       updateStatus();
@@ -796,11 +912,13 @@
       'display: none',
       'flex-direction: column',
       'gap: 10px',
-      'overflow: hidden'
+      'overflow-y: auto',
+      'overflow-x: hidden',
+      'box-sizing: border-box'
     ].join(';');
 
     overlay.innerHTML = `
-      <div style="border-bottom:1px solid #1e293b;padding-bottom:10px;">
+      <div style="border-bottom:1px solid #1e293b;padding-bottom:10px;flex-shrink:0;">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
           <div style="font-size:24px;font-weight:800;color:#34d399;line-height:1.2;">省電黑畫面監控中</div>
           <button id="__bs_dim_wake_lock__" style="border:1px solid #334155;border-radius:7px;padding:7px 12px;font-weight:700;cursor:pointer;font-size:14px;white-space:nowrap;flex-shrink:0;">
@@ -810,7 +928,7 @@
         <div style="font-size:15px;color:#94a3b8;margin-top:4px;line-height:1.35;">每 1 秒更新一次｜主面板浮於最上層｜碼表計時不受影響</div>
         <div style="margin-top:8px;">
           <button id="__bs_safe_throttle__" style="border:1px solid #334155;border-radius:7px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:15px;">
-            安全降載：已關閉（20s掃描＋批次日誌）
+            安全降載：已關閉（20s掃描）
           </button>
         </div>
       </div>
@@ -894,12 +1012,11 @@
         </div>
       </div>
 
-      <div style="flex:0 1 96px;min-height:64px;max-height:96px;display:flex;flex-direction:column;background:#090d16;border:1px solid #1e293b;border-radius:9px;padding:7px 12px;">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;flex-shrink:0;">
-          <span style="font-size:12px;color:#94a3b8;">Console 狀態紀錄</span>
-          <button id="__bs_clear_logs__" style="background:#1e293b;color:#e2e8f0;border:none;border-radius:4px;padding:2px 8px;font-size:11px;cursor:pointer;">清除紀錄</button>
-        </div>
-        <div id="__bs_logs__" style="flex:1;min-height:0;overflow-y:auto;font-size:12px;line-height:1.35;white-space:pre-wrap;word-break:break-all;"></div>
+      <div id="__bs_chat_section__" style="display:flex;flex-direction:column;gap:8px;width:100%;flex-shrink:0;">
+        <button id="__bs_chat_toggle__" type="button" style="width:100%;border:1px solid #475569;border-radius:8px;padding:9px 14px;font-weight:800;cursor:pointer;font-size:15px;background:#1e293b;color:#ffd24a;touch-action:manipulation;">
+          茶館顯示/隱藏：已隱藏（點此顯示）
+        </button>
+        <div id="__bs_chat_mount__" style="display:none;width:100%;min-width:0;"></div>
       </div>
     `;
 
@@ -927,12 +1044,15 @@
     elBlackBossFill = overlay.querySelector('#__bs_boss_fill__');
     elBlackBossHpText = overlay.querySelector('#__bs_boss_hp_text__');
     elBlackBossPctText = overlay.querySelector('#__bs_boss_pct_text__');
-    elBlackLogs = overlay.querySelector('#__bs_logs__');
+    elBlackChatSection = overlay.querySelector('#__bs_chat_section__');
+    btnBlackChatToggle = overlay.querySelector('#__bs_chat_toggle__');
+    elBlackChatMount = overlay.querySelector('#__bs_chat_mount__');
     btnSafeThrottle = overlay.querySelector('#__bs_safe_throttle__');
     btnDimWakeLock = overlay.querySelector('#__bs_dim_wake_lock__');
 
     renderSafeThrottleButton();
     renderDimWakeButton();
+    renderBlackChatButton();
 
     btnSafeThrottle?.addEventListener('click', () => {
       setSafeThrottleEnabled(!safeThrottleEnabled);
@@ -942,11 +1062,25 @@
       setDimWakeLockEnabled(!dimWakeLockEnabled);
     });
 
-    overlay.querySelector('#__bs_clear_logs__')?.addEventListener('click', () => {
-      blackScreenLogs.length = 0;
-      blackLogsDirty = false;
-      renderBlackLogs();
-    });
+    let lastBlackChatToggleAt = 0;
+    const handleBlackChatToggle = (e) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      const now = origDateNow();
+      if (now - lastBlackChatToggleAt < 250) return;
+      lastBlackChatToggleAt = now;
+
+      const widget = document.getElementById(CHAT_WIDGET_ID);
+      if (!widget && !blackScreenChatPreferredVisible) {
+        origWarn('[茶館] 找不到 #town-chat-widget，請先進入主城載入茶館介面');
+        return;
+      }
+      blackScreenChatPreferredVisible = !blackScreenChatPreferredVisible;
+      syncBlackChatState();
+    };
+    btnBlackChatToggle?.addEventListener('click', handleBlackChatToggle);
 
     return overlay;
   };
@@ -1030,8 +1164,11 @@
       }
     }
 
-    if (safeThrottleEnabled && blackLogsDirty) {
-      renderBlackLogs();
+    if (blackScreenChatPreferredVisible && elBlackChatMount) {
+      const widget = document.getElementById(CHAT_WIDGET_ID);
+      if (widget && widget.parentElement !== elBlackChatMount) {
+        embedChatWidgetIntoBlackScreen();
+      }
     }
   };
 
@@ -2560,13 +2697,7 @@
     if (isInTown()) {
       if (silverHistory.length > 0) silverHistory.length = 0;
     }
-    while (blackScreenLogs.length > 40) {
-      blackScreenLogs.shift();
-    }
-    if (!blackScreenEnabled && elBlackLogs && elBlackLogs.childElementCount > 0) {
-      elBlackLogs.textContent = '';
-      blackLogsDirty = true;
-    }
+
   };
   let periodicCleanupTimer = origInterval(runPeriodicMemoryCleanup, 60000);
 
@@ -2974,7 +3105,7 @@
   spaceIntervalInput.min = String(MIN_SPACE_INTERVAL_MS);
   spaceIntervalInput.step = '50';
   spaceIntervalInput.value = String(spaceIntervalMs);
-  spaceIntervalInput.title = '最低 100 毫秒，預設 1350 毫秒';
+  spaceIntervalInput.title = '最低 100 毫秒，預設 1700 毫秒';
   spaceIntervalInput.style.cssText = numberInputStyle;
 
   spaceIntervalRow.append(spaceIntervalLabel, spaceIntervalInput);
@@ -3024,7 +3155,7 @@
   durationInput.min = String(MIN_ARROW_HOLD_MS);
   durationInput.step = '50';
   durationInput.value = String(stepHoldMs);
-  durationInput.title = '最低 300 毫秒，預設 500 毫秒';
+  durationInput.title = '最低 500 毫秒，預設 700 毫秒';
   durationInput.style.cssText = numberInputStyle;
 
   durationRow.append(durationLabel, durationInput);
@@ -3094,10 +3225,10 @@
     if (!blackScreenEnabled && dimWakeLockEnabled) {
       setDimWakeLockEnabled(false);
     }
+    syncBlackChatState();
     renderBlackScreenButton();
     if (blackScreenEnabled) {
       updateBlackScreenStats(Date.now());
-      renderBlackLogs();
     }
   };
 
@@ -3363,7 +3494,8 @@
     autoRetreatEnabled = false;
     blackScreenEnabled = false;
     safeThrottleEnabled = false;
-    blackLogsDirty = false;
+    restoreChatWidgetToTown();
+    document.getElementById(CHAT_EMBED_STYLE_ID)?.remove();
     preSettlementKeySnapshot = null;
     awaitingDungeonEntry = false;
     speedEnabled = false;
@@ -3380,7 +3512,6 @@
     console.warn = origWarn;
     console.error = origError;
 
-    blackScreenLogs.length = 0;
     silverHistory.length = 0;
     totalEarnedSilver = 0;
     currentRunPeakSilver = 0;

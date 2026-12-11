@@ -1,4 +1,4 @@
-// 版本v31
+// 版本v32
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -2804,6 +2804,7 @@
     target === floorSelect ||
     target === retreatFloorSelect ||
     target === keepSilverSelect ||
+    target === callCounterBtn ||
     target === autoExchangeBtn ||
     target === speedSelect ||
     target === erudaBtn ||
@@ -3005,9 +3006,30 @@
   const keepSilverRow = document.createElement('div');
   keepSilverRow.style.cssText = settingRowStyle;
 
+  const keepSilverLeftGroup = document.createElement('div');
+  keepSilverLeftGroup.style.cssText = 'display:flex;align-items:center;gap:5px;min-width:0;';
+
+  const callCounterBtn = document.createElement('button');
+  callCounterBtn.type = 'button';
+  callCounterBtn.textContent = '呼叫';
+  callCounterBtn.title = '呼叫出帳房掌櫃（#casino-counter-dialog）';
+  callCounterBtn.style.cssText = [
+    'padding: 2px 6px',
+    'border: 1px solid rgba(251, 191, 36, 0.45)',
+    'border-radius: 4px',
+    'background: #92400e',
+    'color: #fef3c7',
+    'font-size: 11px',
+    'font-weight: 700',
+    'cursor: pointer',
+    'flex-shrink: 0'
+  ].join(';');
+
   const keepSilverLabel = document.createElement('label');
   keepSilverLabel.textContent = '保留銀兩：';
-  keepSilverLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; flex-shrink: 0;';
+  keepSilverLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; white-space: nowrap; flex-shrink: 0;';
+
+  keepSilverLeftGroup.append(callCounterBtn, keepSilverLabel);
 
   const keepSilverSelect = document.createElement('select');
   keepSilverSelect.style.cssText = selectStyle;
@@ -3022,7 +3044,19 @@
     keepSilverSelect.appendChild(opt);
   }
 
-  keepSilverRow.append(keepSilverLabel, keepSilverSelect);
+  callCounterBtn.addEventListener('click', async () => {
+    const dlg = await openNpcCounterDialog();
+    if (!dlg) {
+      origWarn('[帳房掌櫃] 找不到 #casino-counter-dialog，請確認是否已載入帳房掌櫃介面');
+      return;
+    }
+    parseWalletSilver();
+    parseCasinoCoins();
+    updateSilverRateHud();
+    origLog('[帳房掌櫃] 已呼叫出帳房掌櫃介面');
+  });
+
+  keepSilverRow.append(keepSilverLeftGroup, keepSilverSelect);
 
   keepSilverSelect.addEventListener('change', () => {
     keepSilverAmount = sanitizeKeepSilver(keepSilverSelect.value);

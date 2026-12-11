@@ -1,4 +1,4 @@
-// 版本v30
+// 版本v31
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -967,16 +967,25 @@
         </div>
       </div>
 
-      <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 16px;">
-        <div style="font-size:15px;color:#94a3b8;font-weight:600;">銀兩收益統計</div>
-        <div id="__bs_silver_overall__" style="font-size:28px;font-weight:800;color:#fbbf24;margin-top:4px;line-height:1.2;">0銀兩/每分鐘</div>
-        <div id="__bs_silver_rolling__" style="font-size:16px;font-weight:700;color:#38bdf8;margin-top:3px;line-height:1.25;">近 1 分鐘：0銀兩/每分鐘</div>
-        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:6px;padding-top:6px;border-top:1px solid #1e293b;">
-          <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">單次副本：<span id="__bs_silver_run__" style="color:#fde047;">0</span></div>
-          <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">累計總銀兩：<span id="__bs_silver_total__" style="color:#4ade80;">0</span></div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;">
-            <span style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">身上銀兩：<span id="__bs_silver_wallet__" style="color:#f59e0b;">--</span></span>
-            <span style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;flex-shrink:0;">娛樂幣：<span id="__bs_casino_coins__" style="color:#fde047;">--</span></span>
+      <div style="display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:10px;">
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 16px;min-width:0;display:flex;flex-direction:column;justify-content:center;">
+          <div style="font-size:15px;color:#94a3b8;font-weight:600;">銀兩收益統計</div>
+          <div id="__bs_silver_overall__" style="font-size:28px;font-weight:800;color:#fbbf24;margin-top:4px;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">0銀兩/每分鐘</div>
+          <div id="__bs_silver_rolling__" style="font-size:16px;font-weight:700;color:#38bdf8;margin-top:3px;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">近 1 分鐘：0銀兩/每分鐘</div>
+          <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid #1e293b;">
+            <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">單次副本：<span id="__bs_silver_run__" style="color:#fde047;">0</span></div>
+            <div style="font-size:14px;font-weight:700;color:#e2e8f0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">累計總銀兩：<span id="__bs_silver_total__" style="color:#4ade80;">0</span></div>
+          </div>
+        </div>
+
+        <div style="background:#0f172a;border:1px solid #1e293b;border-radius:10px;padding:12px 14px;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:8px;">
+          <div style="min-width:0;">
+            <div style="font-size:13px;color:#94a3b8;font-weight:600;line-height:1.15;">身上銀兩</div>
+            <div id="__bs_silver_wallet__" style="font-size:24px;font-weight:800;color:#f59e0b;margin-top:2px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">--</div>
+          </div>
+          <div style="padding-top:6px;border-top:1px solid #1e293b;min-width:0;">
+            <div style="font-size:13px;color:#94a3b8;font-weight:600;line-height:1.15;">娛樂幣</div>
+            <div id="__bs_casino_coins__" style="font-size:24px;font-weight:800;color:#38bdf8;margin-top:2px;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">--</div>
           </div>
         </div>
       </div>

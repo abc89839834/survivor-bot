@@ -1,4 +1,4 @@
-// 版本v35
+// 版本v36
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -28,20 +28,34 @@
   const DEFAULT_RETREAT_TARGET_FLOOR = 100;
   const HIGHEST_FLOOR_DETECT_DELAY_MS = 2000;
 
-  // 對應原本 W, A, S, D, W, S, A, W, D, S 的上下左右序列
-  const ARROW_SEQUENCE = ['UP', 'LEFT', 'DOWN', 'RIGHT', 'UP', 'DOWN', 'LEFT', 'UP', 'RIGHT', 'DOWN'];
+  const ARROW_DIRECTIONS = ['UP', 'DOWN', 'LEFT', 'RIGHT'];
   const ARROW_SYMBOLS = {
     UP: '↑',
     LEFT: '←',
     DOWN: '↓',
     RIGHT: '→'
   };
+  // 8 方位（含單方向與斜走組合），每一步完全獨立隨機挑選
+  const RANDOM_WALK_PATTERNS = [
+    ['UP'],
+    ['DOWN'],
+    ['LEFT'],
+    ['RIGHT'],
+    ['UP', 'LEFT'],
+    ['UP', 'RIGHT'],
+    ['DOWN', 'LEFT'],
+    ['DOWN', 'RIGHT']
+  ];
 
   const MIN_ARROW_HOLD_MS = 100;
   const DEFAULT_ARROW_HOLD_MS = 500;
+  const ARROW_JITTER_RATIO = 0.3; // 單鍵持續時間 ±30% 浮動
+  const MIN_STEP_PAUSE_MS = 50;
+  const MAX_STEP_PAUSE_MS = 250; // 兩步之間隨機短暫停頓 50ms ~ 250ms
 
   const MIN_SPACE_INTERVAL_MS = 100;
   const DEFAULT_SPACE_INTERVAL_MS = 1350;
+  const SPACE_UPWARD_JITTER_MAX_RATIO = 0.5; // 空白鍵間隔向上浮動 0% ~ +50%（越高%權重越低）
   const KEY_REPEAT_MS = 120;
 
   // 低耗電排程：主城 1000ms、副本與結算偵測預設 10000ms（安全降載時 20000ms）、結算點擊緩衝 2000ms
@@ -1395,8 +1409,9 @@
 
   let arrowRepeatTimer = null;
   let arrowStepTimer = null;
-  let arrowIndex = 0;
-  let activeArrowKey = null;
+  let arrowPauseTimer = null;
+  let activeArrowKeys = [];
+  let activeArrowLabel = '';
 
   let lastResultCheckAt = 0;
   let resultDelayTimer = null;
@@ -1854,6 +1869,29 @@
   const SPACE_TAP_PRESS_MS = 45;
   let spaceTapReleaseTimer = null;
 
+  // 空白鍵向上浮動（0% ~ +50%）：使用平方反比權重偏向較小浮動，越高 % 權重越低
+  const sampleSpaceIntervalMs = () => {
+    const base = sanitizeSpaceIntervalMs(spaceIntervalMs);
+    const u = Math.random();
+    const ratio = SPACE_UPWARD_JITTER_MAX_RATIO * Math.pow(u, 2.2);
+    return Math.max(MIN_SPACE_INTERVAL_MS, Math.round(base * (1 + ratio)));
+  };
+
+  const scheduleNextSpaceTap = () => {
+    if (spaceRepeatTimer !== null) {
+      clearTimeout(spaceRepeatTimer);
+      spaceRepeatTimer = null;
+    }
+    if (!spaceRunning || !spaceEnabled) return;
+    const nextDelay = sampleSpaceIntervalMs();
+    spaceRepeatTimer = setTimeout(() => {
+      spaceRepeatTimer = null;
+      if (!spaceRunning || !spaceEnabled) return;
+      tapSpaceOnce();
+      scheduleNextSpaceTap();
+    }, nextDelay);
+  };
+
   const tapSpaceOnce = () => {
     if (!spaceRunning || !spaceEnabled) return;
     if (spaceTapReleaseTimer !== null) {
@@ -1878,7 +1916,7 @@
   const stopSpaceHold = () => {
     spaceRunning = false;
     if (spaceRepeatTimer !== null) {
-      clearInterval(spaceRepeatTimer);
+      clearTimeout(spaceRepeatTimer);
       spaceRepeatTimer = null;
     }
     if (spaceTapReleaseTimer !== null) {
@@ -1895,11 +1933,20 @@
     stopSpaceHold();
     spaceRunning = true;
     tapSpaceOnce();
-    spaceRepeatTimer = setInterval(() => {
-      if (spaceRunning && spaceEnabled) {
-        tapSpaceOnce();
-      }
-    }, spaceIntervalMs);
+    scheduleNextSpaceTap();
+  };
+
+  const sampleRandomWalkStep = () => {
+    const patternIdx = Math.floor(Math.random() * RANDOM_WALK_PATTERNS.length);
+    const keys = RANDOM_WALK_PATTERNS[patternIdx];
+    const baseHold = sanitizeArrowHoldMs(stepHoldMs);
+    const jitterFactor = 1 + (Math.random() * 2 - 1) * ARROW_JITTER_RATIO;
+    const holdMs = Math.max(MIN_ARROW_HOLD_MS, Math.round(baseHold * jitterFactor));
+    const pauseMs =
+      MIN_STEP_PAUSE_MS +
+      Math.round(Math.random() * (MAX_STEP_PAUSE_MS - MIN_STEP_PAUSE_MS));
+    const label = keys.map((k) => ARROW_SYMBOLS[k] || k).join('+');
+    return { keys, holdMs, pauseMs, label };
   };
 
   const clearArrowTimers = () => {
@@ -1911,6 +1958,10 @@
       clearTimeout(arrowStepTimer);
       arrowStepTimer = null;
     }
+    if (arrowPauseTimer !== null) {
+      clearTimeout(arrowPauseTimer);
+      arrowPauseTimer = null;
+    }
   };
 
   const releaseActiveArrow = () => {
@@ -1918,9 +1969,13 @@
       clearInterval(arrowRepeatTimer);
       arrowRepeatTimer = null;
     }
-    if (activeArrowKey) {
-      emitUp(KEY_SPECS[activeArrowKey]);
-      activeArrowKey = null;
+    if (activeArrowKeys.length > 0) {
+      const toRelease = [...activeArrowKeys];
+      activeArrowKeys = [];
+      activeArrowLabel = '';
+      toRelease.forEach((k) => {
+        if (KEY_SPECS[k]) emitUp(KEY_SPECS[k]);
+      });
     }
   };
 
@@ -1933,26 +1988,39 @@
       return;
     }
 
-    const currentKey = ARROW_SEQUENCE[arrowIndex % ARROW_SEQUENCE.length];
-    activeArrowKey = currentKey;
-    emitDown(KEY_SPECS[currentKey], false);
+    const step = sampleRandomWalkStep();
+    activeArrowKeys = [...step.keys];
+    activeArrowLabel = step.label;
+
+    step.keys.forEach((k) => {
+      if (KEY_SPECS[k]) emitDown(KEY_SPECS[k], false);
+    });
     updateStatus();
 
     arrowRepeatTimer = setInterval(() => {
-      if (arrowRunning && arrowEnabled && activeArrowKey === currentKey) {
-        emitDown(KEY_SPECS[currentKey], true);
+      if (arrowRunning && arrowEnabled && activeArrowKeys.length > 0) {
+        activeArrowKeys.forEach((k) => {
+          if (KEY_SPECS[k]) emitDown(KEY_SPECS[k], true);
+        });
       }
     }, KEY_REPEAT_MS);
 
     arrowStepTimer = setTimeout(() => {
+      arrowStepTimer = null;
       releaseActiveArrow();
-      arrowIndex = (arrowIndex + 1) % ARROW_SEQUENCE.length;
-      if (arrowRunning && arrowEnabled) {
-        runArrowStep();
-      } else {
-        updateStatus();
-      }
-    }, stepHoldMs);
+      updateStatus();
+
+      if (!arrowRunning || !arrowEnabled) return;
+
+      arrowPauseTimer = setTimeout(() => {
+        arrowPauseTimer = null;
+        if (arrowRunning && arrowEnabled) {
+          runArrowStep();
+        } else {
+          updateStatus();
+        }
+      }, step.pauseMs);
+    }, step.holdMs);
   };
 
   const startArrowLoop = () => {
@@ -3507,12 +3575,9 @@
       }
     }
 
-    const seqIdx = arrowIndex % ARROW_SEQUENCE.length;
-    const currentArrowCode = activeArrowKey || ARROW_SEQUENCE[seqIdx];
-    const currentArrowSymbol = ARROW_SYMBOLS[currentArrowCode] || currentArrowCode;
     const arrowDisplay =
       arrowRunning && arrowEnabled
-        ? `${currentArrowSymbol} (${seqIdx + 1}/${ARROW_SEQUENCE.length})`
+        ? activeArrowLabel || '停頓中'
         : arrowEnabled
           ? '已禁用'
           : '已關閉';
@@ -3543,8 +3608,8 @@
       `層數：${getTargetFloorLabel()}\n` +
       `${retreatLine}\n` +
       `${lowHpLine}\n` +
-      `空白：${spaceIntervalMs}ms\n` +
-      `方向：${arrowDisplay} (${stepHoldMs}ms)\n` +
+      `空白：${spaceIntervalMs}ms (+0~50%降權)\n` +
+      `隨機走：${arrowDisplay} (${stepHoldMs}ms±30%)\n` +
       `${settlementLine}\n` +
       `再戰：${replayCount}次｜死亡：${deathCount}次\n` +
       `超時：${timeoutCount}次｜低血量：${lowHpRetreatCount}次\n` +
@@ -3616,11 +3681,11 @@
 
       arrowBtn.style.cursor = 'pointer';
       if (arrowEnabled) {
-        arrowBtn.textContent = '方向鍵循環(↑←↓→)：開啟中';
+        arrowBtn.textContent = '隨機走路(含斜走)：開啟中';
         arrowBtn.style.background = '#d97706';
         arrowBtn.style.color = '#ffffff';
       } else {
-        arrowBtn.textContent = '方向鍵循環(↑←↓→)：已關閉';
+        arrowBtn.textContent = '隨機走路(含斜走)：已關閉';
         arrowBtn.style.background = '#374151';
         arrowBtn.style.color = '#e5e7eb';
       }
@@ -3830,5 +3895,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入完整整合版輔助控制台 v35（自動換幣9.5億兌換、保留銀兩上限9.4億、關換幣10億停進塔）');
+  console.log('已載入完整整合版輔助控制台 v36（隨機走路含斜走±30%+50~250ms停頓、空白鍵+0~50%降權浮動）');
 })();

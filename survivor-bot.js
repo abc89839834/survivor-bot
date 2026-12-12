@@ -1849,11 +1849,39 @@
 
   const isInTown = () => !hasLeftTownByDoubleCheck();
 
+  const SPACE_TAP_PRESS_MS = 45;
+  let spaceTapReleaseTimer = null;
+
+  const tapSpaceOnce = () => {
+    if (!spaceRunning || !spaceEnabled) return;
+    if (spaceTapReleaseTimer !== null) {
+      clearTimeout(spaceTapReleaseTimer);
+      spaceTapReleaseTimer = null;
+    }
+    if (isSpaceDown) {
+      emitUp(KEY_SPECS.SPACE);
+      isSpaceDown = false;
+    }
+    isSpaceDown = true;
+    emitDown(KEY_SPECS.SPACE, false);
+    spaceTapReleaseTimer = setTimeout(() => {
+      spaceTapReleaseTimer = null;
+      if (isSpaceDown) {
+        emitUp(KEY_SPECS.SPACE);
+        isSpaceDown = false;
+      }
+    }, SPACE_TAP_PRESS_MS);
+  };
+
   const stopSpaceHold = () => {
     spaceRunning = false;
     if (spaceRepeatTimer !== null) {
       clearInterval(spaceRepeatTimer);
       spaceRepeatTimer = null;
+    }
+    if (spaceTapReleaseTimer !== null) {
+      clearTimeout(spaceTapReleaseTimer);
+      spaceTapReleaseTimer = null;
     }
     if (isSpaceDown) {
       emitUp(KEY_SPECS.SPACE);
@@ -1864,11 +1892,10 @@
   const startSpaceHold = () => {
     stopSpaceHold();
     spaceRunning = true;
-    isSpaceDown = true;
-    emitDown(KEY_SPECS.SPACE, false);
+    tapSpaceOnce();
     spaceRepeatTimer = setInterval(() => {
-      if (spaceRunning && spaceEnabled && isSpaceDown) {
-        emitDown(KEY_SPECS.SPACE, true);
+      if (spaceRunning && spaceEnabled) {
+        tapSpaceOnce();
       }
     }, spaceIntervalMs);
   };
@@ -3550,11 +3577,11 @@
     } else {
       spaceBtn.style.cursor = 'pointer';
       if (spaceEnabled) {
-        spaceBtn.textContent = '空白鍵卡鍵：開啟中';
+        spaceBtn.textContent = '空白鍵點擊：開啟中';
         spaceBtn.style.background = '#16a34a';
         spaceBtn.style.color = '#ffffff';
       } else {
-        spaceBtn.textContent = '空白鍵卡鍵：已關閉';
+        spaceBtn.textContent = '空白鍵點擊：已關閉';
         spaceBtn.style.background = '#374151';
         spaceBtn.style.color = '#e5e7eb';
       }
@@ -3775,5 +3802,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入完整整合版輔助控制台 v33（支援層數區間分頁切換，其餘流程維持 v32-1 原樣）');
+  console.log('已載入完整整合版輔助控制台 v33（空白鍵改為定時點擊，其餘流程維持原樣）');
 })();

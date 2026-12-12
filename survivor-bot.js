@@ -1,4 +1,4 @@
-// 版本v36
+// 版本v37
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -74,13 +74,18 @@
   const RETREAT_COOLDOWN_MS = 5000;
   const LOW_HP_RETREAT_THRESHOLD_PCT = 20;
   const MIN_RETREAT_BATTLE_SECONDS = 180; // 遊戲時長需滿 3 分鐘（180 秒）才可執行撤離/低血量撤離
-  const SILVER_EXCHANGE_TRIGGER_THRESHOLD = 950000000; // 自動換幣開啟時，達 9 億 5000 萬觸發兌換
-  const SILVER_STOP_TOWER_THRESHOLD = 1000000000;    // 自動換幣關閉時，達 10 億停止自動進塔
-  const DEFAULT_KEEP_SILVER = 900000000;               // 預設保留 9 億銀兩
+  const SILVER_CAP_10E = 1000000000;                     // 銀兩上限：10 億
+  const SILVER_CAP_100E = 10000000000;                   // 無上限模式下的設定天花板：100 億
+  const SILVER_CAP_MODE_10E = '1000000000';
+  const SILVER_CAP_MODE_UNLIMITED = 'unlimited';
+  const DEFAULT_SILVER_CAP_MODE = SILVER_CAP_MODE_10E;
+
+  const DEFAULT_TRIGGER_SILVER = 950000000;            // 預設觸發兌幣：9 億 5000 萬
+  const DEFAULT_KEEP_SILVER = 900000000;               // 預設保留銀兩：9 億
   const SILVER_EXCHANGE_UNIT_COST = 100000;            // 每 10 萬銀兩換 1 娛樂幣
-  const MIN_KEEP_SILVER = 0;
-  const MAX_KEEP_SILVER = 940000000;                   // 保留銀兩上限 9 億 4000 萬
-  const KEEP_SILVER_STEP = 10000000;
+  const MAX_EXCHANGE_COINS_PER_BATCH = 5000;           // 單次兌幣最高 5,000 枚（超過則同趟分次兌幣）
+  const MIN_SILVER_SETTING = 0;
+  const SILVER_SETTING_STEP = 50000000;                // 每次遞增 5,000 萬
 
 
   const SPEED_OPTIONS = [
@@ -773,6 +778,26 @@
         overflow-y: auto !important;
         max-height: 26vh !important;
         width: 100% !important;
+        font-size: 14px !important;
+        line-height: 1.45 !important;
+        -webkit-text-size-adjust: 100% !important;
+        text-size-adjust: 100% !important;
+      }
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible #town-chat-messages *,
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible .town-chat-msg,
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible .town-chat-msg * {
+        font-size: 14px !important;
+        line-height: 1.45 !important;
+        -webkit-text-size-adjust: 100% !important;
+        text-size-adjust: 100% !important;
+      }
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible #town-chat-input,
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible #btn-town-chat-send,
+      #${CHAT_WIDGET_ID}.tm-black-embedded-visible #town-chat-hint {
+        font-size: 13px !important;
+        line-height: 1.35 !important;
+        -webkit-text-size-adjust: 100% !important;
+        text-size-adjust: 100% !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -2535,6 +2560,8 @@
   };
 
   let autoExchangeCoinsEnabled = true;
+  let silverCapMode = DEFAULT_SILVER_CAP_MODE;
+  let triggerExchangeSilverAmount = DEFAULT_TRIGGER_SILVER;
   let keepSilverAmount = DEFAULT_KEEP_SILVER;
   let exchangeInProgress = false;
   let townEntryBlockedBySilverCap = false;
@@ -2543,10 +2570,24 @@
 
   const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  const isUnlimitedSilverCap = () => silverCapMode === SILVER_CAP_MODE_UNLIMITED;
+
+  const getMaxAllowedSilverSetting = () =>
+    isUnlimitedSilverCap() ? SILVER_CAP_100E : SILVER_CAP_10E;
+
   const sanitizeKeepSilver = (val) => {
+    const maxAllowed = getMaxAllowedSilverSetting();
     const num = Number(val);
-    if (!Number.isFinite(num)) return DEFAULT_KEEP_SILVER;
-    return Math.max(MIN_KEEP_SILVER, Math.min(MAX_KEEP_SILVER, Math.round(num)));
+    if (!Number.isFinite(num)) return Math.min(DEFAULT_KEEP_SILVER, maxAllowed);
+    return Math.max(MIN_SILVER_SETTING, Math.min(maxAllowed, Math.round(num)));
+  };
+
+  const sanitizeTriggerSilver = (val, currentKeep = keepSilverAmount) => {
+    const maxAllowed = getMaxAllowedSilverSetting();
+    const num = Number(val);
+    const base = Number.isFinite(num) ? Math.round(num) : Math.min(DEFAULT_TRIGGER_SILVER, maxAllowed);
+    const clampedMax = Math.max(MIN_SILVER_SETTING, Math.min(maxAllowed, base));
+    return Math.max(currentKeep, clampedMax);
   };
 
   const openNpcCounterDialog = async () => {
@@ -2611,7 +2652,7 @@
       }
 
       if (!autoExchangeCoinsEnabled) {
-        if (currentSilver >= SILVER_STOP_TOWER_THRESHOLD) {
+        if (!isUnlimitedSilverCap() && currentSilver >= SILVER_CAP_10E) {
           townEntryBlockedBySilverCap = true;
           origWarn(
             `[銀兩上限保護] 身上銀兩 ${formatLargeNumber(currentSilver)} 已達 10億，且「自動換娛樂幣」已關閉，已停止自動進塔`
@@ -2622,7 +2663,7 @@
         return true;
       }
 
-      if (currentSilver < SILVER_EXCHANGE_TRIGGER_THRESHOLD) {
+      if (currentSilver < triggerExchangeSilverAmount) {
         townEntryBlockedBySilverCap = false;
         return true;
       }
@@ -2634,47 +2675,67 @@
         return true;
       }
 
-      const refreshedSilver =
+      let refreshedSilver =
         parseSilverFromNodeList(dlg) ?? parseSilverFromNodeList(document) ?? currentSilver;
-      const targetQty = Math.ceil((refreshedSilver - keepSilverAmount) / SILVER_EXCHANGE_UNIT_COST);
+      let remainingQty = Math.ceil((refreshedSilver - keepSilverAmount) / SILVER_EXCHANGE_UNIT_COST);
 
-      if (targetQty < 1) {
+      if (remainingQty < 1) {
         await sleepMs(200);
         closeNpcCounterDialog(dlg);
         origLog(
-          `[自動換幣] 目前銀兩 ${formatLargeNumber(refreshedSilver)} 扣除保留 ${formatLargeNumber(keepSilverAmount)} 後無需兌換（targetQty=${targetQty}），已關閉 NPC 介面`
+          `[自動換幣] 目前銀兩 ${formatLargeNumber(refreshedSilver)} 扣除保留 ${formatLargeNumber(keepSilverAmount)} 後無需兌換（targetQty=${remainingQty}），已關閉 NPC 介面`
         );
         return true;
       }
 
-      const input = document.querySelector('#casino-exchange-qty');
-      if (!input) {
-        closeNpcCounterDialog(dlg);
-        origWarn('[自動換幣] 找不到 #casino-exchange-qty，已關閉 NPC 介面');
-        return true;
+      let batchIndex = 0;
+      let totalExchanged = 0;
+      const maxBatches = 30;
+
+      while (remainingQty >= 1 && batchIndex < maxBatches) {
+        const input = document.querySelector('#casino-exchange-qty');
+        if (!input) {
+          origWarn('[自動換幣] 找不到 #casino-exchange-qty，提前結束分次兌換');
+          break;
+        }
+
+        const domMax = parseInt(input.max, 10);
+        const perBatchCap =
+          Number.isFinite(domMax) && domMax > 0
+            ? Math.min(MAX_EXCHANGE_COINS_PER_BATCH, domMax)
+            : MAX_EXCHANGE_COINS_PER_BATCH;
+
+        const batchQty = Math.min(remainingQty, perBatchCap);
+        if (batchQty < 1) break;
+
+        setExchangeQtyInputValue(input, batchQty);
+        await sleepMs(150);
+
+        const confirmBtn = document.querySelector('#btn-casino-exchange-confirm');
+        if (!confirmBtn || confirmBtn.disabled) {
+          origWarn('[自動換幣] 找不到或無法點擊 #btn-casino-exchange-confirm，結束分次兌換');
+          break;
+        }
+
+        batchIndex += 1;
+        confirmBtn.click();
+        totalExchanged += batchQty;
+        origLog(
+          `[自動換幣] 第 ${batchIndex} 批兌換 ${batchQty} 枚娛樂幣（單批上限 ${perBatchCap} 枚，累計 ${totalExchanged} 枚）`
+        );
+
+        await sleepMs(300);
+
+        const latestSilver =
+          parseSilverFromNodeList(dlg) ?? parseSilverFromNodeList(document);
+        if (latestSilver !== null && Number.isFinite(latestSilver) && latestSilver < refreshedSilver) {
+          refreshedSilver = latestSilver;
+          remainingQty = Math.ceil((refreshedSilver - keepSilverAmount) / SILVER_EXCHANGE_UNIT_COST);
+        } else {
+          remainingQty -= batchQty;
+        }
       }
 
-      const maxAllowed = parseInt(input.max, 10);
-      const finalQty =
-        Number.isFinite(maxAllowed) && maxAllowed > 0
-          ? Math.min(targetQty, maxAllowed)
-          : targetQty;
-
-      setExchangeQtyInputValue(input, finalQty);
-      await sleepMs(150);
-
-      const confirmBtn = document.querySelector('#btn-casino-exchange-confirm');
-      if (!confirmBtn || confirmBtn.disabled) {
-        closeNpcCounterDialog(dlg);
-        origWarn('[自動換幣] 找不到或無法點擊 #btn-casino-exchange-confirm，已關閉 NPC 介面');
-        return true;
-      }
-
-      confirmBtn.click();
-      origLog(
-        `[自動換幣] 銀兩 ${formatLargeNumber(refreshedSilver)}（保留 ${formatLargeNumber(keepSilverAmount)}），無條件進位兌換 ${finalQty} 枚娛樂幣`
-      );
-      await sleepMs(300);
       closeNpcCounterDialog(dlg);
       await sleepMs(150);
       parseWalletSilver();
@@ -2719,14 +2780,15 @@
     }
 
     if (townEntryBlockedBySilverCap) {
-      const curSilver = parseWalletSilver();
-      const capThreshold = autoExchangeCoinsEnabled
-        ? SILVER_EXCHANGE_TRIGGER_THRESHOLD
-        : SILVER_STOP_TOWER_THRESHOLD;
-      if (curSilver !== null && curSilver < capThreshold) {
+      if (isUnlimitedSilverCap() || autoExchangeCoinsEnabled) {
         townEntryBlockedBySilverCap = false;
       } else {
-        return;
+        const curSilver = parseWalletSilver();
+        if (curSilver !== null && curSilver < SILVER_CAP_10E) {
+          townEntryBlockedBySilverCap = false;
+        } else {
+          return;
+        }
       }
     }
 
@@ -3054,6 +3116,8 @@
     target === spaceIntervalInput ||
     target === floorSelect ||
     target === retreatFloorSelect ||
+    target === silverCapSelect ||
+    target === triggerSilverSelect ||
     target === keepSilverSelect ||
     target === callCounterBtn ||
     target === autoExchangeBtn ||
@@ -3250,15 +3314,16 @@
 
   retreatFloorRow.append(retreatFloorLabel, retreatFloorSelect);
 
-  // --- 自動換娛樂幣與保留銀兩設定區塊 ---
+  // --- 自動換娛樂幣、銀兩上限、觸發兌幣與保留銀兩設定區塊 ---
   const autoExchangeBtn = document.createElement('button');
   autoExchangeBtn.style.cssText = btnStyle;
 
-  const keepSilverRow = document.createElement('div');
-  keepSilverRow.style.cssText = settingRowStyle;
+  // 第一列：[呼叫] 銀兩上限：[10億 / 無上限]
+  const silverCapRow = document.createElement('div');
+  silverCapRow.style.cssText = settingRowStyle;
 
-  const keepSilverLeftGroup = document.createElement('div');
-  keepSilverLeftGroup.style.cssText = 'display:flex;align-items:center;gap:5px;min-width:0;';
+  const silverCapLeftGroup = document.createElement('div');
+  silverCapLeftGroup.style.cssText = 'display:flex;align-items:center;gap:5px;min-width:0;';
 
   const callCounterBtn = document.createElement('button');
   callCounterBtn.type = 'button';
@@ -3276,24 +3341,93 @@
     'flex-shrink: 0'
   ].join(';');
 
+  const silverCapLabel = document.createElement('label');
+  silverCapLabel.textContent = '銀兩上限：';
+  silverCapLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; white-space: nowrap; flex-shrink: 0;';
+
+  silverCapLeftGroup.append(callCounterBtn, silverCapLabel);
+
+  const silverCapSelect = document.createElement('select');
+  silverCapSelect.style.cssText = selectStyle;
+
+  const capOpt10E = document.createElement('option');
+  capOpt10E.value = SILVER_CAP_MODE_10E;
+  capOpt10E.textContent = '10億';
+  capOpt10E.selected = true;
+
+  const capOptUnlimited = document.createElement('option');
+  capOptUnlimited.value = SILVER_CAP_MODE_UNLIMITED;
+  capOptUnlimited.textContent = '無上限';
+
+  silverCapSelect.append(capOpt10E, capOptUnlimited);
+  silverCapRow.append(silverCapLeftGroup, silverCapSelect);
+
+  // 第二列：左側「觸發兌幣」、右側「保留銀兩」（從 0 到 100 億、每 5,000 萬遞增，受銀兩上限限制）
+  const keepSilverRow = document.createElement('div');
+  keepSilverRow.style.cssText = [
+    settingRowStyle,
+    'flex-direction: column',
+    'align-items: stretch',
+    'gap: 4px'
+  ].join(';');
+
+  const silverThresholdGrid = document.createElement('div');
+  silverThresholdGrid.style.cssText =
+    'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;width:100%;';
+
+  const triggerSilverBox = document.createElement('div');
+  triggerSilverBox.style.cssText = 'display:flex;flex-direction:column;gap:2px;min-width:0;';
+
+  const triggerSilverLabel = document.createElement('label');
+  triggerSilverLabel.textContent = '觸發兌幣：';
+  triggerSilverLabel.style.cssText = 'font-size: 11px; color: #fbbf24; white-space: nowrap;';
+
+  const triggerSilverSelect = document.createElement('select');
+  triggerSilverSelect.style.cssText = [selectStyle, 'width: 100%', 'min-width: 0'].join(';');
+
+  triggerSilverBox.append(triggerSilverLabel, triggerSilverSelect);
+
+  const keepSilverBox = document.createElement('div');
+  keepSilverBox.style.cssText = 'display:flex;flex-direction:column;gap:2px;min-width:0;';
+
   const keepSilverLabel = document.createElement('label');
   keepSilverLabel.textContent = '保留銀兩：';
-  keepSilverLabel.style.cssText = 'font-size: 12px; color: #e5e7eb; white-space: nowrap; flex-shrink: 0;';
-
-  keepSilverLeftGroup.append(callCounterBtn, keepSilverLabel);
+  keepSilverLabel.style.cssText = 'font-size: 11px; color: #e5e7eb; white-space: nowrap;';
 
   const keepSilverSelect = document.createElement('select');
-  keepSilverSelect.style.cssText = selectStyle;
+  keepSilverSelect.style.cssText = [selectStyle, 'width: 100%', 'min-width: 0'].join(';');
 
-  for (let s = MIN_KEEP_SILVER; s <= MAX_KEEP_SILVER; s += KEEP_SILVER_STEP) {
-    const opt = document.createElement('option');
-    opt.value = String(s);
-    opt.textContent = formatLargeNumber(s);
-    if (s === keepSilverAmount) {
-      opt.selected = true;
+  keepSilverBox.append(keepSilverLabel, keepSilverSelect);
+
+  silverThresholdGrid.append(triggerSilverBox, keepSilverBox);
+  keepSilverRow.append(silverThresholdGrid);
+
+  const rebuildSilverThresholdOptions = () => {
+    const maxAllowed = getMaxAllowedSilverSetting();
+    keepSilverAmount = sanitizeKeepSilver(keepSilverAmount);
+    triggerExchangeSilverAmount = sanitizeTriggerSilver(triggerExchangeSilverAmount, keepSilverAmount);
+
+    keepSilverSelect.innerHTML = '';
+    for (let s = MIN_SILVER_SETTING; s <= maxAllowed; s += SILVER_SETTING_STEP) {
+      const opt = document.createElement('option');
+      opt.value = String(s);
+      opt.textContent = formatLargeNumber(s);
+      if (s === keepSilverAmount) opt.selected = true;
+      keepSilverSelect.appendChild(opt);
     }
-    keepSilverSelect.appendChild(opt);
-  }
+
+    triggerSilverSelect.innerHTML = '';
+    for (let s = MIN_SILVER_SETTING; s <= maxAllowed; s += SILVER_SETTING_STEP) {
+      const opt = document.createElement('option');
+      opt.value = String(s);
+      opt.textContent = formatLargeNumber(s);
+      opt.disabled = s < keepSilverAmount;
+      if (s === triggerExchangeSilverAmount) opt.selected = true;
+      triggerSilverSelect.appendChild(opt);
+    }
+  };
+
+  rebuildSilverThresholdOptions();
 
   callCounterBtn.addEventListener('click', async () => {
     const dlg = await openNpcCounterDialog();
@@ -3307,11 +3441,32 @@
     origLog('[帳房掌櫃] 已呼叫出帳房掌櫃介面');
   });
 
-  keepSilverRow.append(keepSilverLeftGroup, keepSilverSelect);
+  silverCapSelect.addEventListener('change', () => {
+    silverCapMode =
+      silverCapSelect.value === SILVER_CAP_MODE_UNLIMITED
+        ? SILVER_CAP_MODE_UNLIMITED
+        : SILVER_CAP_MODE_10E;
+    if (isUnlimitedSilverCap()) {
+      townEntryBlockedBySilverCap = false;
+    }
+    rebuildSilverThresholdOptions();
+    renderButtons(isInTown());
+    updateStatus();
+  });
 
   keepSilverSelect.addEventListener('change', () => {
     keepSilverAmount = sanitizeKeepSilver(keepSilverSelect.value);
-    keepSilverSelect.value = String(keepSilverAmount);
+    if (triggerExchangeSilverAmount < keepSilverAmount) {
+      triggerExchangeSilverAmount = keepSilverAmount;
+    }
+    rebuildSilverThresholdOptions();
+    renderButtons(isInTown());
+    updateStatus();
+  });
+
+  triggerSilverSelect.addEventListener('change', () => {
+    triggerExchangeSilverAmount = sanitizeTriggerSilver(triggerSilverSelect.value, keepSilverAmount);
+    rebuildSilverThresholdOptions();
     renderButtons(isInTown());
     updateStatus();
   });
@@ -3613,7 +3768,7 @@
       `${settlementLine}\n` +
       `再戰：${replayCount}次｜死亡：${deathCount}次\n` +
       `超時：${timeoutCount}次｜低血量：${lowHpRetreatCount}次\n` +
-      `換幣：${autoExchangeCoinsEnabled ? `開(9.5億換/留${formatLargeNumber(keepSilverAmount)})` : '關(10億停進塔)'}${townEntryBlockedBySilverCap ? '［已停進塔］' : ''}`;
+      `換幣：${autoExchangeCoinsEnabled ? `開(${formatLargeNumber(triggerExchangeSilverAmount)}換/留${formatLargeNumber(keepSilverAmount)})` : isUnlimitedSilverCap() ? '關(無上限不停塔)' : '關(10億停進塔)'}${townEntryBlockedBySilverCap ? '［已停進塔］' : ''}`;
   };
 
   const renderButtons = (inTown = isInTown()) => {
@@ -3872,6 +4027,7 @@
     retreatToggleBtn,
     retreatFloorRow,
     autoExchangeBtn,
+    silverCapRow,
     keepSilverRow,
     spaceBtn,
     spaceIntervalRow,
@@ -3895,5 +4051,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入完整整合版輔助控制台 v36（隨機走路含斜走±30%+50~250ms停頓、空白鍵+0~50%降權浮動）');
+  console.log('已載入完整整合版輔助控制台 v37（銀兩上限10億/無上限、觸發兌幣與保留銀兩0~100億連動、單次5000枚分批兌換、茶館字級鎖定）');
 })();

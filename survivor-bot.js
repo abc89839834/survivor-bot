@@ -15,7 +15,7 @@
   const RETURN_TOWN_TEXT = '返回揚州主城';
   const STATION_BTN_ID = 'btn-town-battle';
   const STATION_BTN_TEXT = '驛站長・出擊';
-  const TOWER_BTN_PREFIX = '★ 登塔挑戰【死守雁門關・';
+  const TOWER_BTN_PREFIX = '★ 登塔挑戰【';
   const PAUSE_BTN_ID = 'btn-pause';
   const RETREAT_BTN_ID = 'btn-pause-tower-retreat';
   const RETREAT_BTN_TEXT = '撤離並結算獎勵';
@@ -1826,14 +1826,6 @@
     return null;
   };
 
-  const isTowerReadyForFloor = (targetFloor) => {
-    const towerBtn = findTowerCandidate();
-    if (!towerBtn) return false;
-    if (isHighestFloorMode()) return true;
-    const norm = normalizeText(towerBtn.innerText || towerBtn.textContent || '');
-    return norm.includes(`第${targetFloor}層起`);
-  };
-
   const findTowerCandidate = () => {
     const prefixNorm = normalizeText(TOWER_BTN_PREFIX);
     return findRenderedMatch(
@@ -1851,7 +1843,6 @@
     const hud = document.getElementById('town-hud-layer');
     if (hud && isRenderedOnScreen(hud)) return false;
     if (findSelectedFloorButton()) return false;
-    if (findHighestRangeTabElement()) return false;
     if (findTowerCandidate()) return false;
     return true;
   };
@@ -2597,7 +2588,21 @@
       runPostDungeonSilverCheckAndExchange().then((canProceed) => {
         if (canProceed && townAutoPref && isInTown()) {
           lastTownActionAt = 0;
-          executeTownClickSteps();
+          const floorBtnNow = findSelectedFloorButton();
+          const towerBtnNow = findTowerCandidate();
+          if (floorBtnNow && !clickedFloorInTown && !isHighestFloorMode()) {
+            clickFloorAndTower(floorBtnNow, Date.now());
+          } else if ((floorBtnNow || towerBtnNow) && clickTowerChallengeIfPresent()) {
+            lastTownActionAt = Date.now();
+            markAwaitingDungeonEntry();
+          } else {
+            const stationNow = findStationButton();
+            if (stationNow) {
+              lastTownActionAt = Date.now();
+              clickedFloorInTown = false;
+              dispatchFullClick(stationNow);
+            }
+          }
         }
         updateStatus();
       });
@@ -2617,7 +2622,7 @@
     const floorBtn = findSelectedFloorButton();
     const towerBtn = findTowerCandidate();
 
-    // 1. 若尚未選中目標層數且目標層數按鈕尚未出現在畫面，先切換對應的 50 層區間分頁
+    // 0. 若尚未看到目標層數按鈕，先切換對應的 50 層區間分頁（例如 51~100）
     if (!floorBtn && !clickedFloorInTown) {
       if (isHighestFloorMode()) {
         const highestRangeBtn = findHighestRangeTabElement();
@@ -2636,7 +2641,7 @@
             return;
           }
         }
-      } else if (!isTowerReadyForFloor(targetFloor)) {
+      } else {
         const rangeBtn = findFloorRangeTabElement(targetFloor);
         if (rangeBtn && now - lastRangeTabClickAt > 800) {
           lastRangeTabClickAt = now;
@@ -2651,7 +2656,7 @@
       }
     }
 
-    // 2. 若已出現目標層數按鈕（第 X 層），先點擊該層數並接著點擊登塔挑戰
+    // 1. 若有起始層數按鈕，先點層數並接著點登塔挑戰
     if (floorBtn && !clickedFloorInTown) {
       if (isHighestFloorMode()) {
         if (highestFloorReadyAt > now) return;
@@ -2677,26 +2682,40 @@
 
     clearHighestFloorDelay();
 
-    // 3. 若已出現登塔挑戰按鈕（且指定層數模式下已確認為目標層起），點擊登塔挑戰
-    if (towerBtn && (isHighestFloorMode() || clickedFloorInTown || isTowerReadyForFloor(targetFloor))) {
-      if (clickTowerChallengeIfPresent()) {
-        lastTownActionAt = now;
-        markAwaitingDungeonEntry();
-        origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
-        return;
-      }
+    // 2. 持續判斷是否有出現起始層數按鈕或登塔挑戰按鈕：如有，就點擊登塔挑戰按鈕
+    if ((floorBtn || towerBtn) && clickTowerChallengeIfPresent()) {
+      lastTownActionAt = now;
+      markAwaitingDungeonEntry();
+      origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
+      return;
     }
 
-    // 4. 若尚未開啟驛站大門介面，點擊主城「驛站長・出擊」按鈕
+    // 3. 若沒有出現起始層數按鈕及登塔挑戰按鈕，才點擊驛站出擊按鈕
     const stationBtn = findStationButton();
     if (stationBtn) {
       lastTownActionAt = now;
       clickedFloorInTown = false;
-      lastRangeTabClickAt = 0;
       dispatchFullClick(stationBtn);
       setTimeout(() => {
         if (!townAutoPref || !isInTown()) return;
-        executeTownClickSteps();
+        const nextFloorBtn = findSelectedFloorButton();
+        if (!nextFloorBtn && !clickedFloorInTown) {
+          executeTownClickSteps();
+          return;
+        }
+        if (nextFloorBtn && !clickedFloorInTown) {
+          if (isHighestFloorMode()) {
+            executeTownClickSteps();
+          } else {
+            clickFloorAndTower(nextFloorBtn, Date.now());
+          }
+        } else if (findTowerCandidate()) {
+          if (clickTowerChallengeIfPresent()) {
+            lastTownActionAt = Date.now();
+            markAwaitingDungeonEntry();
+            origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
+          }
+        }
       }, POST_STATION_FOLLOWUP_MS);
     }
   };
@@ -3756,5 +3775,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入完整整合版輔助控制台 v33（支援驛站 50 層區間分頁切換、指定層數撤離與省電黑畫面）');
+  console.log('已載入完整整合版輔助控制台 v33（支援層數區間分頁切換，其餘流程維持 v32-1 原樣）');
 })();

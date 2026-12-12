@@ -1,4 +1,4 @@
-// 版本v32
+// 版本v33
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -1411,6 +1411,7 @@
   let wasInTown = false;
   let clickedFloorInTown = false;
   let clickedTowerInTown = false;
+  let lastRangeTabClickAt = 0;
   let lastTownActionAt = 0;
   let awaitingDungeonEntry = false;
   let dungeonKeyStartTimer = null;
@@ -1703,24 +1704,103 @@
     return findRenderedMatch((text) => text.includes(targetNorm), 'button, [role="button"], a');
   };
 
+  const normalizeRangeText = (str) =>
+    (str || '')
+      .replace(/[～〜－—–－]/g, '~')
+      .replace(/\s+/g, '')
+      .trim();
+
+  const toClickableElement = (el) => {
+    if (!el || !(el instanceof Element)) return null;
+    return el.closest('button, [role="button"], [role="tab"], a, [onclick]') || el;
+  };
+
+  const isClickableEnabled = (el) => {
+    const clickable = toClickableElement(el);
+    if (!clickable || !isRenderedOnScreen(clickable)) return false;
+    if (clickable.disabled || clickable.getAttribute('aria-disabled') === 'true') return false;
+    return true;
+  };
+
+  const getFloorRangeLabel = (floorNum) => {
+    const safeFloor = Math.max(1, Number(floorNum) || 1);
+    const idx = Math.floor((safeFloor - 1) / 50);
+    return `${idx * 50 + 1}~${(idx + 1) * 50}`;
+  };
+
+  const parseRangeTabStart = (rawText) => {
+    const norm = normalizeRangeText(rawText);
+    const match = norm.match(/^(\d+)~(\d+)$/);
+    if (!match) return null;
+    const start = Number(match[1]);
+    const end = Number(match[2]);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return null;
+    return { start, end, label: `${start}~${end}` };
+  };
+
+  const findHighestRangeTabElement = () => {
+    const leaves = Array.from(document.querySelectorAll('*')).filter((el) => {
+      if (el.children.length > 0) return false;
+      return isRenderedOnScreen(el);
+    });
+    let bestClickable = null;
+    let maxStart = -Infinity;
+    for (let i = 0; i < leaves.length; i++) {
+      const parsed = parseRangeTabStart(leaves[i].textContent);
+      if (!parsed) continue;
+      const clickable = toClickableElement(leaves[i]);
+      if (!isClickableEnabled(clickable)) continue;
+      if (parsed.start > maxStart) {
+        maxStart = parsed.start;
+        bestClickable = clickable;
+      }
+    }
+    return bestClickable;
+  };
+
+  const findFloorRangeTabElement = (floorNum) => {
+    const target = normalizeRangeText(getFloorRangeLabel(floorNum));
+    const leaves = Array.from(document.querySelectorAll('*')).filter((el) => {
+      if (el.children.length > 0) return false;
+      if (!isRenderedOnScreen(el)) return false;
+      return normalizeRangeText(el.textContent) === target;
+    });
+    for (let i = 0; i < leaves.length; i++) {
+      const clickable = toClickableElement(leaves[i]);
+      if (isClickableEnabled(clickable)) {
+        return clickable;
+      }
+    }
+    return null;
+  };
+
+  const parseSingleFloorNumber = (rawText) => {
+    const raw = (rawText || '').trim();
+    if (!raw || raw.includes('層起')) return null;
+    const norm = normalizeText(raw);
+    const match = norm.match(/^第(\d+)層$/);
+    if (!match) return null;
+    const num = Number(match[1]);
+    return Number.isFinite(num) ? num : null;
+  };
+
   const findHighestFloorButton = () => {
-    const nodes = Array.from(document.querySelectorAll('button, [role="button"]'));
+    const leaves = Array.from(document.querySelectorAll('*')).filter((el) => {
+      if (el.children.length > 0) return false;
+      return isRenderedOnScreen(el);
+    });
     let bestBtn = null;
     let maxFloor = -Infinity;
 
-    for (let i = 0; i < nodes.length; i++) {
-      const el = nodes[i];
-      if (!isRenderedOnScreen(el)) continue;
-      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+    for (let i = 0; i < leaves.length; i++) {
+      const floorNum = parseSingleFloorNumber(leaves[i].textContent);
+      if (floorNum === null) continue;
+      const clickable = toClickableElement(leaves[i]);
+      if (!isClickableEnabled(clickable)) continue;
 
-      const text = normalizeText(el.innerText || el.textContent || '');
-      const match = text.match(/^第(\d+)層起$/);
-      if (!match) continue;
-
-      const floorNum = Number(match[1]);
-      if (Number.isFinite(floorNum) && floorNum > maxFloor) {
+      if (floorNum > maxFloor) {
         maxFloor = floorNum;
-        bestBtn = el;
+        bestBtn = clickable;
       }
     }
 
@@ -1732,9 +1812,26 @@
       return findHighestFloorButton();
     }
     const targetFloor = Number(floorSelection) || DEFAULT_FLOOR;
-    const floorText = `第 ${targetFloor} 層起`;
-    const targetNorm = normalizeText(floorText);
-    return findRenderedMatch((text) => text === targetNorm, 'button, [role="button"]');
+    const leaves = Array.from(document.querySelectorAll('*')).filter((el) => {
+      if (el.children.length > 0) return false;
+      if (!isRenderedOnScreen(el)) return false;
+      return parseSingleFloorNumber(el.textContent) === targetFloor;
+    });
+    for (let i = 0; i < leaves.length; i++) {
+      const clickable = toClickableElement(leaves[i]);
+      if (isClickableEnabled(clickable)) {
+        return clickable;
+      }
+    }
+    return null;
+  };
+
+  const isTowerReadyForFloor = (targetFloor) => {
+    const towerBtn = findTowerCandidate();
+    if (!towerBtn) return false;
+    if (isHighestFloorMode()) return true;
+    const norm = normalizeText(towerBtn.innerText || towerBtn.textContent || '');
+    return norm.includes(`第${targetFloor}層起`);
   };
 
   const findTowerCandidate = () => {
@@ -1754,6 +1851,7 @@
     const hud = document.getElementById('town-hud-layer');
     if (hud && isRenderedOnScreen(hud)) return false;
     if (findSelectedFloorButton()) return false;
+    if (findHighestRangeTabElement()) return false;
     if (findTowerCandidate()) return false;
     return true;
   };
@@ -2499,21 +2597,7 @@
       runPostDungeonSilverCheckAndExchange().then((canProceed) => {
         if (canProceed && townAutoPref && isInTown()) {
           lastTownActionAt = 0;
-          const floorBtnNow = findSelectedFloorButton();
-          const towerBtnNow = findTowerCandidate();
-          if (floorBtnNow && !clickedFloorInTown && !isHighestFloorMode()) {
-            clickFloorAndTower(floorBtnNow, Date.now());
-          } else if ((floorBtnNow || towerBtnNow) && clickTowerChallengeIfPresent()) {
-            lastTownActionAt = Date.now();
-            markAwaitingDungeonEntry();
-          } else {
-            const stationNow = findStationButton();
-            if (stationNow) {
-              lastTownActionAt = Date.now();
-              clickedFloorInTown = false;
-              dispatchFullClick(stationNow);
-            }
-          }
+          executeTownClickSteps();
         }
         updateStatus();
       });
@@ -2529,10 +2613,45 @@
       }
     }
 
+    const targetFloor = Number(floorSelection) || DEFAULT_FLOOR;
     const floorBtn = findSelectedFloorButton();
     const towerBtn = findTowerCandidate();
 
-    // 1. 若有起始層數按鈕，先點層數並接著點登塔挑戰
+    // 1. 若尚未選中目標層數且目標層數按鈕尚未出現在畫面，先切換對應的 50 層區間分頁
+    if (!floorBtn && !clickedFloorInTown) {
+      if (isHighestFloorMode()) {
+        const highestRangeBtn = findHighestRangeTabElement();
+        if (highestRangeBtn && now - lastRangeTabClickAt > 800) {
+          const currentMaxFloorBtn = findHighestFloorButton();
+          const parsedTab = parseRangeTabStart(highestRangeBtn.textContent);
+          const currentMaxNum = currentMaxFloorBtn ? parseSingleFloorNumber(currentMaxFloorBtn.textContent) : null;
+          if (parsedTab && (currentMaxNum === null || currentMaxNum < parsedTab.start)) {
+            lastRangeTabClickAt = now;
+            lastTownActionAt = now;
+            if (!isActuallyInteractable(highestRangeBtn)) {
+              scrollTowerContainersDown(highestRangeBtn);
+            }
+            dispatchFullClick(highestRangeBtn);
+            origLog(`[進塔] 切換至最高層區間分頁「${parsedTab.label}」`);
+            return;
+          }
+        }
+      } else if (!isTowerReadyForFloor(targetFloor)) {
+        const rangeBtn = findFloorRangeTabElement(targetFloor);
+        if (rangeBtn && now - lastRangeTabClickAt > 800) {
+          lastRangeTabClickAt = now;
+          lastTownActionAt = now;
+          if (!isActuallyInteractable(rangeBtn)) {
+            scrollTowerContainersDown(rangeBtn);
+          }
+          dispatchFullClick(rangeBtn);
+          origLog(`[進塔] 切換層數區間分頁至「${getFloorRangeLabel(targetFloor)}」`);
+          return;
+        }
+      }
+    }
+
+    // 2. 若已出現目標層數按鈕（第 X 層），先點擊該層數並接著點擊登塔挑戰
     if (floorBtn && !clickedFloorInTown) {
       if (isHighestFloorMode()) {
         if (highestFloorReadyAt > now) return;
@@ -2558,36 +2677,26 @@
 
     clearHighestFloorDelay();
 
-    // 2. 持續判斷是否有出現起始層數按鈕或登塔挑戰按鈕：如有，就點擊登塔挑戰按鈕
-    if ((floorBtn || towerBtn) && clickTowerChallengeIfPresent()) {
-      lastTownActionAt = now;
-      markAwaitingDungeonEntry();
-      origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
-      return;
+    // 3. 若已出現登塔挑戰按鈕（且指定層數模式下已確認為目標層起），點擊登塔挑戰
+    if (towerBtn && (isHighestFloorMode() || clickedFloorInTown || isTowerReadyForFloor(targetFloor))) {
+      if (clickTowerChallengeIfPresent()) {
+        lastTownActionAt = now;
+        markAwaitingDungeonEntry();
+        origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
+        return;
+      }
     }
 
-    // 3. 若沒有出現起始層數按鈕及登塔挑戰按鈕，才點擊驛站出擊按鈕
+    // 4. 若尚未開啟驛站大門介面，點擊主城「驛站長・出擊」按鈕
     const stationBtn = findStationButton();
     if (stationBtn) {
       lastTownActionAt = now;
       clickedFloorInTown = false;
+      lastRangeTabClickAt = 0;
       dispatchFullClick(stationBtn);
       setTimeout(() => {
         if (!townAutoPref || !isInTown()) return;
-        const nextFloorBtn = findSelectedFloorButton();
-        if (nextFloorBtn && !clickedFloorInTown) {
-          if (isHighestFloorMode()) {
-            executeTownClickSteps();
-          } else {
-            clickFloorAndTower(nextFloorBtn, Date.now());
-          }
-        } else if (findTowerCandidate()) {
-          if (clickTowerChallengeIfPresent()) {
-            lastTownActionAt = Date.now();
-            markAwaitingDungeonEntry();
-            origLog('[進塔] 已點擊登塔挑戰，偵測出擊按鈕消失並雙重確認離開主城');
-          }
-        }
+        executeTownClickSteps();
       }, POST_STATION_FOLLOWUP_MS);
     }
   };
@@ -3647,5 +3756,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入完整整合版輔助控制台（含指定層數撤離、省電黑畫面與再戰次數統計）');
+  console.log('已載入完整整合版輔助控制台 v33（支援驛站 50 層區間分頁切換、指定層數撤離與省電黑畫面）');
 })();

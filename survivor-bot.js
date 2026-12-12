@@ -1,4 +1,4 @@
-// 版本v33
+// 版本v34
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -59,6 +59,7 @@
   const RETREAT_STEP_INTERVAL_MS = 1000;
   const RETREAT_COOLDOWN_MS = 5000;
   const LOW_HP_RETREAT_THRESHOLD_PCT = 20;
+  const MIN_RETREAT_BATTLE_SECONDS = 180; // 遊戲時長需滿 3 分鐘（180 秒）才可執行撤離/低血量撤離
   const SILVER_EXCHANGE_TRIGGER_THRESHOLD = 950000000; // 超過 9 億 5000 萬觸發檢查/兌換
   const DEFAULT_KEEP_SILVER = 900000000;               // 預設保留 9 億銀兩
   const SILVER_EXCHANGE_UNIT_COST = 100000;            // 每 10 萬銀兩換 1 娛樂幣
@@ -2159,13 +2160,18 @@
     const currentFloor = parseCurrentFloorNumber();
     if (currentFloor === null) return;
 
-    // 打完第 N 層（即進入第 N + 1 層時）觸發撤離
-    if (currentFloor >= retreatTargetFloor + 1) {
+    // 打完第 N 層（即進入第 N + 1 層時）且遊戲時長滿 3 分鐘才觸發撤離
+    if (currentFloor >= retreatTargetFloor + 1 && hasReachedMinRetreatDuration()) {
       triggerRetreatSequence(
-        `已進入第 ${currentFloor} 層（完成第 ${retreatTargetFloor} 層）`,
+        `已進入第 ${currentFloor} 層（完成第 ${retreatTargetFloor} 層且滿 3 分鐘）`,
         'floor'
       );
     }
+  };
+
+  const hasReachedMinRetreatDuration = () => {
+    const secs = parseHudSeconds();
+    return typeof secs === 'number' && Number.isFinite(secs) && secs >= MIN_RETREAT_BATTLE_SECONDS;
   };
 
   const getPlayerHpPercentExact = () => {
@@ -2204,13 +2210,17 @@
     if (findSettlementButtons()) {
       return;
     }
+    // 務必確保遊戲時長滿 3 分鐘（180 秒）才進行低血量偵測
+    if (!hasReachedMinRetreatDuration()) {
+      return;
+    }
     const hpPct = getPlayerHpPercentExact();
     if (hpPct === null || !Number.isFinite(hpPct)) return;
 
-    if (hpPct < LOW_HP_RETREAT_THRESHOLD_PCT) {
+    if (hpPct > 0 && hpPct < LOW_HP_RETREAT_THRESHOLD_PCT) {
       const pctLabel = `${hpPct.toFixed(1).replace(/\.0$/, '')}%`;
       triggerRetreatSequence(
-        `低血量撤離：人物血量 ${pctLabel} 低於 ${LOW_HP_RETREAT_THRESHOLD_PCT}%`,
+        `低血量撤離：人物血量 ${pctLabel} 低於 ${LOW_HP_RETREAT_THRESHOLD_PCT}%（已滿 3 分鐘）`,
         'low_hp'
       );
     }
@@ -2227,7 +2237,7 @@
     for (let i = buttons.length - 1; i >= 0; i--) {
       const btn = buttons[i];
       if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') continue;
-      if (!isActuallyInteractable(btn)) continue;
+      if (!isRenderedOnScreen(btn)) continue;
 
       const text = normalizeText(btn.innerText || btn.textContent || '');
       if (!returnTownBtn && text.includes(returnTownNorm)) {
@@ -2776,7 +2786,14 @@
     mainLoopTimer = setInterval(runMainLoopTick, desiredMs);
   };
 
+  const hasActiveSettlementDialog = () => Boolean(findSettlementButtons());
+
   const stepTownAutomation = () => {
+    if (hasActiveSettlementDialog()) {
+      ensureScanLoopSpeed(false);
+      checkSettlementScreen(Date.now());
+      return;
+    }
     const inTown = isInTown();
     ensureScanLoopSpeed(inTown);
 
@@ -2867,6 +2884,10 @@
 
   const runMainLoopTick = () => {
     updateSilverRateHud();
+    if (hasActiveSettlementDialog()) {
+      checkSettlementScreen(Date.now());
+      return;
+    }
     stepTownAutomation();
 
     if (!isInTown()) {
@@ -3508,7 +3529,7 @@
         ? '低血量撤離：低血量撤離中（<20%）'
         : lowHpRetreatTriggeredForCurrentRun
           ? '低血量撤離：已觸發低血量撤離'
-          : `低血量撤離：${lowHpAutoRetreatEnabled ? '開啟（<20%）' : '關閉'}`;
+          : `低血量撤離：${lowHpAutoRetreatEnabled ? '開啟（滿3分且<20%）' : '關閉'}`;
 
     statusText.textContent =
       `位置：${locText}\n` +
@@ -3802,5 +3823,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入完整整合版輔助控制台 v33（空白鍵改為定時點擊，其餘流程維持原樣）');
+  console.log('已載入完整整合版輔助控制台 v34（修復結算回城誤判、加入滿3分鐘才撤離/低血量偵測）');
 })();

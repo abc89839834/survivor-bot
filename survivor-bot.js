@@ -1,4 +1,4 @@
-// 版本v34
+// 版本v35
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -60,11 +60,12 @@
   const RETREAT_COOLDOWN_MS = 5000;
   const LOW_HP_RETREAT_THRESHOLD_PCT = 20;
   const MIN_RETREAT_BATTLE_SECONDS = 180; // 遊戲時長需滿 3 分鐘（180 秒）才可執行撤離/低血量撤離
-  const SILVER_EXCHANGE_TRIGGER_THRESHOLD = 950000000; // 超過 9 億 5000 萬觸發檢查/兌換
+  const SILVER_EXCHANGE_TRIGGER_THRESHOLD = 950000000; // 自動換幣開啟時，達 9 億 5000 萬觸發兌換
+  const SILVER_STOP_TOWER_THRESHOLD = 1000000000;    // 自動換幣關閉時，達 10 億停止自動進塔
   const DEFAULT_KEEP_SILVER = 900000000;               // 預設保留 9 億銀兩
   const SILVER_EXCHANGE_UNIT_COST = 100000;            // 每 10 萬銀兩換 1 娛樂幣
   const MIN_KEEP_SILVER = 0;
-  const MAX_KEEP_SILVER = 990000000;
+  const MAX_KEEP_SILVER = 940000000;                   // 保留銀兩上限 9 億 4000 萬
   const KEEP_SILVER_STEP = 10000000;
 
 
@@ -2541,18 +2542,21 @@
         return true;
       }
 
-      if (currentSilver <= SILVER_EXCHANGE_TRIGGER_THRESHOLD) {
+      if (!autoExchangeCoinsEnabled) {
+        if (currentSilver >= SILVER_STOP_TOWER_THRESHOLD) {
+          townEntryBlockedBySilverCap = true;
+          origWarn(
+            `[銀兩上限保護] 身上銀兩 ${formatLargeNumber(currentSilver)} 已達 10億，且「自動換娛樂幣」已關閉，已停止自動進塔`
+          );
+          return false;
+        }
         townEntryBlockedBySilverCap = false;
         return true;
       }
 
-      // 身上銀兩超過 9 億 5000 萬
-      if (!autoExchangeCoinsEnabled) {
-        townEntryBlockedBySilverCap = true;
-        origWarn(
-          `[銀兩上限保護] 身上銀兩 ${formatLargeNumber(currentSilver)} 已超過 9億5000萬，且「自動換娛樂幣」未啟用，已停止進入副本以避免超過 10 億銀兩`
-        );
-        return false;
+      if (currentSilver < SILVER_EXCHANGE_TRIGGER_THRESHOLD) {
+        townEntryBlockedBySilverCap = false;
+        return true;
       }
 
       townEntryBlockedBySilverCap = false;
@@ -2648,7 +2652,10 @@
 
     if (townEntryBlockedBySilverCap) {
       const curSilver = parseWalletSilver();
-      if (curSilver !== null && curSilver <= SILVER_EXCHANGE_TRIGGER_THRESHOLD) {
+      const capThreshold = autoExchangeCoinsEnabled
+        ? SILVER_EXCHANGE_TRIGGER_THRESHOLD
+        : SILVER_STOP_TOWER_THRESHOLD;
+      if (curSilver !== null && curSilver < capThreshold) {
         townEntryBlockedBySilverCap = false;
       } else {
         return;
@@ -3541,7 +3548,7 @@
       `${settlementLine}\n` +
       `再戰：${replayCount}次｜死亡：${deathCount}次\n` +
       `超時：${timeoutCount}次｜低血量：${lowHpRetreatCount}次\n` +
-      `換幣：${autoExchangeCoinsEnabled ? `開(留${formatLargeNumber(keepSilverAmount)})` : '關(9.5億停進塔)'}${townEntryBlockedBySilverCap ? '［已停進塔］' : ''}`;
+      `換幣：${autoExchangeCoinsEnabled ? `開(9.5億換/留${formatLargeNumber(keepSilverAmount)})` : '關(10億停進塔)'}${townEntryBlockedBySilverCap ? '［已停進塔］' : ''}`;
   };
 
   const renderButtons = (inTown = isInTown()) => {
@@ -3823,5 +3830,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入完整整合版輔助控制台 v34（修復結算回城誤判、加入滿3分鐘才撤離/低血量偵測）');
+  console.log('已載入完整整合版輔助控制台 v35（自動換幣9.5億兌換、保留銀兩上限9.4億、關換幣10億停進塔）');
 })();

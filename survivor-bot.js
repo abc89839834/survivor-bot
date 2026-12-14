@@ -1780,17 +1780,26 @@
     return { start, end, label: `${start}~${end}` };
   };
 
-  const findHighestRangeTabElement = () => {
-    const leaves = Array.from(document.querySelectorAll('*')).filter((el) => {
-      if (el.children.length > 0) return false;
-      return isRenderedOnScreen(el);
+  const findRangeTabCandidates = () => {
+    const allEls = Array.from(document.querySelectorAll('*')).filter((el) => {
+      if (!isRenderedOnScreen(el)) return false;
+      const txt = normalizeRangeText(el.textContent);
+      if (!txt || txt.length > 16) return false;
+      if (!parseRangeTabStart(txt)) return false;
+      // 優先挑葉節點或僅包含純文字的標籤容器
+      return el.children.length === 0 || el.childElementCount === 0;
     });
+    return allEls;
+  };
+
+  const findHighestRangeTabElement = () => {
+    const candidates = findRangeTabCandidates();
     let bestClickable = null;
     let maxStart = -Infinity;
-    for (let i = 0; i < leaves.length; i++) {
-      const parsed = parseRangeTabStart(leaves[i].textContent);
+    for (let i = 0; i < candidates.length; i++) {
+      const parsed = parseRangeTabStart(candidates[i].textContent);
       if (!parsed) continue;
-      const clickable = toClickableElement(leaves[i]);
+      const clickable = toClickableElement(candidates[i]);
       if (!isClickableEnabled(clickable)) continue;
       if (parsed.start > maxStart) {
         maxStart = parsed.start;
@@ -1802,13 +1811,10 @@
 
   const findFloorRangeTabElement = (floorNum) => {
     const target = normalizeRangeText(getFloorRangeLabel(floorNum));
-    const leaves = Array.from(document.querySelectorAll('*')).filter((el) => {
-      if (el.children.length > 0) return false;
-      if (!isRenderedOnScreen(el)) return false;
-      return normalizeRangeText(el.textContent) === target;
-    });
-    for (let i = 0; i < leaves.length; i++) {
-      const clickable = toClickableElement(leaves[i]);
+    const candidates = findRangeTabCandidates();
+    for (let i = 0; i < candidates.length; i++) {
+      if (normalizeRangeText(candidates[i].textContent) !== target) continue;
+      const clickable = toClickableElement(candidates[i]);
       if (isClickableEnabled(clickable)) {
         return clickable;
       }
@@ -2758,8 +2764,24 @@
       runPostDungeonSilverCheckAndExchange().then((canProceed) => {
         if (canProceed && townAutoPref && isInTown()) {
           lastTownActionAt = 0;
+          const targetFloorNow = Number(floorSelection) || DEFAULT_FLOOR;
           const floorBtnNow = findSelectedFloorButton();
           const towerBtnNow = findTowerCandidate();
+          if (!floorBtnNow && !clickedFloorInTown) {
+            const rangeBtnNow = isHighestFloorMode()
+              ? findHighestRangeTabElement()
+              : findFloorRangeTabElement(targetFloorNow);
+            if (rangeBtnNow) {
+              lastRangeTabClickAt = Date.now();
+              lastTownActionAt = Date.now();
+              if (!isActuallyInteractable(rangeBtnNow)) {
+                scrollTowerContainersDown(rangeBtnNow);
+              }
+              dispatchFullClick(rangeBtnNow);
+              updateStatus();
+              return;
+            }
+          }
           if (floorBtnNow && !clickedFloorInTown && !isHighestFloorMode()) {
             clickFloorAndTower(floorBtnNow, Date.now());
           } else if ((floorBtnNow || towerBtnNow) && clickTowerChallengeIfPresent()) {

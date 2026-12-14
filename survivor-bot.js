@@ -1884,12 +1884,23 @@
 
   const isStationButtonPresent = () => Boolean(findStationButton());
 
+  const isFloorMapPickerOpen = () => {
+    if (findRangeTabCandidates().length > 0) return true;
+    const leaves = Array.from(document.querySelectorAll('*')).filter((el) => {
+      if (el.children.length > 0) return false;
+      if (!isRenderedOnScreen(el)) return false;
+      return parseSingleFloorNumber(el.textContent) !== null;
+    });
+    return leaves.length > 0;
+  };
+
   const hasLeftTownByDoubleCheck = () => {
     // 第一重：偵測出擊按鈕（#btn-town-battle / 驛站長・出擊）是否已消失
     if (isStationButtonPresent()) return false;
-    // 第二重：用原本的主城元素偵測方式進行雙重確認
+    // 第二重：用原本的主城元素偵測方式進行雙重確認（含「江湖大地圖選點出擊」層數分頁/層數列表）
     const hud = document.getElementById('town-hud-layer');
     if (hud && isRenderedOnScreen(hud)) return false;
+    if (isFloorMapPickerOpen()) return false;
     if (findSelectedFloorButton()) return false;
     if (findTowerCandidate()) return false;
     return true;
@@ -2822,7 +2833,7 @@
     if (!floorBtn && !clickedFloorInTown) {
       if (isHighestFloorMode()) {
         const highestRangeBtn = findHighestRangeTabElement();
-        if (highestRangeBtn && now - lastRangeTabClickAt > 800) {
+        if (highestRangeBtn && now - lastRangeTabClickAt > 250) {
           const currentMaxFloorBtn = findHighestFloorButton();
           const parsedTab = parseRangeTabStart(highestRangeBtn.textContent);
           const currentMaxNum = currentMaxFloorBtn ? parseSingleFloorNumber(currentMaxFloorBtn.textContent) : null;
@@ -2839,7 +2850,7 @@
         }
       } else {
         const rangeBtn = findFloorRangeTabElement(targetFloor);
-        if (rangeBtn && now - lastRangeTabClickAt > 800) {
+        if (rangeBtn && now - lastRangeTabClickAt > 250) {
           lastRangeTabClickAt = now;
           lastTownActionAt = now;
           if (!isActuallyInteractable(rangeBtn)) {

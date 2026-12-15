@@ -80,8 +80,10 @@
   const SILVER_CAP_MODE_UNLIMITED = 'unlimited';
   const DEFAULT_SILVER_CAP_MODE = SILVER_CAP_MODE_UNLIMITED; // 預設銀兩上限改為「無上限」
 
-  const DEFAULT_TRIGGER_SILVER = 950000000;            // 預設觸發兌幣：9 億 5000 萬
-  const DEFAULT_KEEP_SILVER = 900000000;               // 預設保留銀兩：9 億
+  const UNLIMITED_DEFAULT_TRIGGER_SILVER = 2050000000; // 無上限模式預設觸發兌幣：20 億 5000 萬
+  const UNLIMITED_DEFAULT_KEEP_SILVER = 2000000000;    // 無上限模式預設保留銀兩：20 億
+  const DEFAULT_TRIGGER_SILVER = UNLIMITED_DEFAULT_TRIGGER_SILVER;
+  const DEFAULT_KEEP_SILVER = UNLIMITED_DEFAULT_KEEP_SILVER;
   const SILVER_EXCHANGE_UNIT_COST = 100000;            // 每 10 萬銀兩換 1 娛樂幣
   const MAX_EXCHANGE_COINS_PER_BATCH = 5000;           // 單次兌幣最高 5,000 枚（超過則同趟分次兌幣）
   const MIN_SILVER_SETTING = 0;
@@ -1423,7 +1425,7 @@
 
   let preSettlementKeySnapshot = null;
 
-  let floorSelection = String(DEFAULT_FLOOR);
+  let floorSelection = FLOOR_MODE_HIGHEST; // 預設起始層數改為「當前最高層」
   let stepHoldMs = DEFAULT_ARROW_HOLD_MS;
   let spaceIntervalMs = DEFAULT_SPACE_INTERVAL_MS;
 
@@ -3359,13 +3361,16 @@
   const highestOpt = document.createElement('option');
   highestOpt.value = FLOOR_MODE_HIGHEST;
   highestOpt.textContent = '當前最高層';
+  if (floorSelection === FLOOR_MODE_HIGHEST) {
+    highestOpt.selected = true;
+  }
   floorSelect.appendChild(highestOpt);
 
   for (let f = FLOOR_MIN; f <= FLOOR_MAX; f += FLOOR_STEP) {
     const opt = document.createElement('option');
     opt.value = String(f);
     opt.textContent = `第 ${f} 層起`;
-    if (f === DEFAULT_FLOOR) {
+    if (floorSelection !== FLOOR_MODE_HIGHEST && f === DEFAULT_FLOOR) {
       opt.selected = true;
     }
     floorSelect.appendChild(opt);
@@ -3537,6 +3542,11 @@
         : SILVER_CAP_MODE_10E;
     if (isUnlimitedSilverCap()) {
       townEntryBlockedBySilverCap = false;
+      keepSilverAmount = sanitizeKeepSilver(UNLIMITED_DEFAULT_KEEP_SILVER);
+      triggerExchangeSilverAmount = sanitizeTriggerSilver(
+        UNLIMITED_DEFAULT_TRIGGER_SILVER,
+        keepSilverAmount
+      );
     }
     rebuildSilverThresholdOptions();
     renderButtons(isInTown());
@@ -3608,10 +3618,10 @@
   };
 
   // 當「起始層數」下拉選單改變時：
-  // 若選擇的是具體層數（非「當前最高層」），同步把「打完撤離層」調整為「起始層數 + 4」，
+  // 若選擇的是具體層數（非「當前最高層」），同步把「打完撤離層」調整為「起始層數 + 3」，
   // 同時保留 retreatFloorSelect 原本所有層數選項（1 ~ FLOOR_MAX）。
   floorSelect.addEventListener('change', () => {
-    floorSelection = floorSelect.value || String(DEFAULT_FLOOR);
+    floorSelection = floorSelect.value || FLOOR_MODE_HIGHEST;
     clickedFloorInTown = false;
     clearHighestFloorDelay();
     if (!isHighestFloorMode()) {
@@ -3619,7 +3629,7 @@
       if (startFloorNum !== null) {
         const syncedRetreatFloor = Math.max(
           FLOOR_MIN,
-          Math.min(FLOOR_MAX, startFloorNum + 4)
+          Math.min(FLOOR_MAX, startFloorNum + 3)
         );
         retreatTargetFloor = syncedRetreatFloor;
         retreatFloorSelect.value = String(syncedRetreatFloor);

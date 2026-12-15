@@ -1,4 +1,4 @@
-// 版本v37.5
+// 版本v37.6
 (() => {
   if (window.__survivorAutoBotUI) {
     window.__survivorAutoBotUI.remove();
@@ -78,7 +78,7 @@
   const SILVER_CAP_100E = 10000000000;                   // 無上限模式下的設定天花板：100 億
   const SILVER_CAP_MODE_10E = '1000000000';
   const SILVER_CAP_MODE_UNLIMITED = 'unlimited';
-  const DEFAULT_SILVER_CAP_MODE = SILVER_CAP_MODE_10E;
+  const DEFAULT_SILVER_CAP_MODE = SILVER_CAP_MODE_UNLIMITED; // 預設銀兩上限改為「無上限」
 
   const DEFAULT_TRIGGER_SILVER = 950000000;            // 預設觸發兌幣：9 億 5000 萬
   const DEFAULT_KEEP_SILVER = 900000000;               // 預設保留銀兩：9 億
@@ -106,7 +106,7 @@
 
   // --- 碼表變速器狀態與 API 備份 ---
   let speedEnabled = false;
-  let speedMultiplier = 1;
+  let speedMultiplier = 1.2; // 碼錶倍率預設值為 1.2 倍（需搭配「碼表變速」開關啟用）
 
   const origRAF = window.requestAnimationFrame.bind(window);
   const origPerfNow = performance.now.bind(performance);
@@ -1404,7 +1404,8 @@
     erudaTargetDoc = null;
   };
 
-  // --- 掛機機器人狀態（空白鍵與方向鍵預設為未啟用） ---
+  // --- 掛機機器人狀態（空白鍵與方向鍵預設為未啟用）---
+  // 說明：let 代表可變動的變數；const 代表不會重新指派的常數。
   let townAutoPref = false;
   let firstEntryAfterAutoOnPending = false;
   let spaceEnabled = false;
@@ -1469,6 +1470,7 @@
   const getResultCheckIntervalMs = () =>
     safeThrottleEnabled ? RESULT_SAFE_THROTTLE_INTERVAL_MS : RESULT_CHECK_INTERVAL_MS;
 
+  // 去除多餘符號與空白，方便比對按鈕或畫面上的文字
   const normalizeText = (str) =>
     (str || '')
       .replace(/[★•◆\s\n\r]+/g, '')
@@ -1486,6 +1488,7 @@
     return Math.max(MIN_SPACE_INTERVAL_MS, Math.round(num));
   };
 
+  // 判斷目前是否為「當前最高層」模式（箭頭函式 => 等於回傳布林值 true/false）
   const isHighestFloorMode = () => floorSelection === FLOOR_MODE_HIGHEST;
 
   const getStartFloorNumber = () => {
@@ -2577,7 +2580,7 @@
     return true;
   };
 
-  let autoExchangeCoinsEnabled = true;
+  let autoExchangeCoinsEnabled = false; // 自動兌換娛樂幣預設為關閉（不啟動）
   let silverCapMode = DEFAULT_SILVER_CAP_MODE;
   let triggerExchangeSilverAmount = DEFAULT_TRIGGER_SILVER;
   let keepSilverAmount = DEFAULT_KEEP_SILVER;
@@ -3397,6 +3400,7 @@
   retreatFloorRow.append(retreatFloorLabel, retreatFloorSelect);
 
   // --- 自動換娛樂幣、銀兩上限、觸發兌幣與保留銀兩設定區塊 ---
+  // 說明：這裡建立主控台上的按鈕與下拉選單（<select>），並綁定 change / click 事件。
   const autoExchangeBtn = document.createElement('button');
   autoExchangeBtn.style.cssText = btnStyle;
 
@@ -3432,14 +3436,16 @@
   const silverCapSelect = document.createElement('select');
   silverCapSelect.style.cssText = selectStyle;
 
+  // 建立「10億」選項（預設不選中）
   const capOpt10E = document.createElement('option');
   capOpt10E.value = SILVER_CAP_MODE_10E;
   capOpt10E.textContent = '10億';
-  capOpt10E.selected = true;
 
+  // 建立「無上限」選項並設為預設選中（selected = true）
   const capOptUnlimited = document.createElement('option');
   capOptUnlimited.value = SILVER_CAP_MODE_UNLIMITED;
   capOptUnlimited.textContent = '無上限';
+  capOptUnlimited.selected = true;
 
   silverCapSelect.append(capOpt10E, capOptUnlimited);
   silverCapRow.append(silverCapLeftGroup, silverCapSelect);
@@ -3484,6 +3490,7 @@
   silverThresholdGrid.append(triggerSilverBox, keepSilverBox);
   keepSilverRow.append(silverThresholdGrid);
 
+  // 依目前銀兩上限重建「保留銀兩」與「觸發兌幣」下拉選單選項（每 5,000 萬一階，完整保留所有選項）
   const rebuildSilverThresholdOptions = () => {
     const maxAllowed = getMaxAllowedSilverSetting();
     keepSilverAmount = sanitizeKeepSilver(keepSilverAmount);
@@ -3546,8 +3553,15 @@
     updateStatus();
   });
 
+  // 當「觸發兌幣」下拉選單改變時：
+  // 1. 先校正並取得新的觸發銀兩金額
+  // 2. 將「保留銀兩」同步調整為上一階（減少一個 SILVER_SETTING_STEP，即低 5,000 萬；最低不低於 MIN_SILVER_SETTING）
+  // 3. 重新渲染下拉框（rebuildSilverThresholdOptions 會保留所有 0~上限 的選項，只更新選中與禁用狀態）
   triggerSilverSelect.addEventListener('change', () => {
-    triggerExchangeSilverAmount = sanitizeTriggerSilver(triggerSilverSelect.value, keepSilverAmount);
+    const nextTrigger = sanitizeTriggerSilver(triggerSilverSelect.value, MIN_SILVER_SETTING);
+    const prevTierKeep = Math.max(MIN_SILVER_SETTING, nextTrigger - SILVER_SETTING_STEP);
+    keepSilverAmount = sanitizeKeepSilver(prevTierKeep);
+    triggerExchangeSilverAmount = sanitizeTriggerSilver(nextTrigger, keepSilverAmount);
     rebuildSilverThresholdOptions();
     renderButtons(isInTown());
     updateStatus();
@@ -3563,7 +3577,7 @@
     updateStatus();
   });
 
-  const syncRetreatOptionsWithStartFloor = () => {
+  // 同步撤離層數下拉選單的可選狀態：最高層模式時停用撤離；一般模式時低於起始層數的選項設為 disabled
     const highestMode = isHighestFloorMode();
     if (highestMode) {
       autoRetreatEnabled = false;
@@ -3592,11 +3606,26 @@
     }
   };
 
+  // 當「起始層數」下拉選單改變時：
+  // 若選擇的是具體層數（非「當前最高層」），同步把「打完撤離層」調整為「起始層數 + 4」，
+  // 同時保留 retreatFloorSelect 原本所有層數選項（1 ~ FLOOR_MAX）。
   floorSelect.addEventListener('change', () => {
     floorSelection = floorSelect.value || String(DEFAULT_FLOOR);
     clickedFloorInTown = false;
     clearHighestFloorDelay();
-    syncRetreatOptionsWithStartFloor();
+    if (!isHighestFloorMode()) {
+      const startFloorNum = getStartFloorNumber();
+      if (startFloorNum !== null) {
+        const syncedRetreatFloor = Math.max(
+          FLOOR_MIN,
+          Math.min(FLOOR_MAX, startFloorNum + 4)
+        );
+        retreatTargetFloor = syncedRetreatFloor;
+        retreatFloorSelect.value = String(syncedRetreatFloor);
+      }
+    }
+    // 腳本載入完成後的初始化呼叫順序：同步層數規則 -> 渲染碼表狀態 -> 更新銀兩速率 -> 執行主城/副本步驟 -> 同步按鍵狀態
+  syncRetreatOptionsWithStartFloor();
     renderButtons(isInTown());
     updateStatus();
   });
@@ -4133,5 +4162,5 @@
   window.__survivorAutoBotUI = controllerRef;
   window.__survivorSpeedUI = controllerRef;
 
-  console.log('已載入完整整合版輔助控制台 v37（銀兩上限10億/無上限、觸發兌幣與保留銀兩0~100億連動、單次5000枚分批兌換、茶館字級鎖定）');
+  console.log('已載入完整整合版輔助控制台 v37.6（銀兩上限10億/無上限、觸發兌幣與保留銀兩0~100億連動、單次5000枚分批兌換、茶館字級鎖定）');
 })();

@@ -3578,6 +3578,7 @@
   });
 
   // 同步撤離層數下拉選單的可選狀態：最高層模式時停用撤離；一般模式時低於起始層數的選項設為 disabled
+  const syncRetreatOptionsWithStartFloor = () => {
     const highestMode = isHighestFloorMode();
     if (highestMode) {
       autoRetreatEnabled = false;

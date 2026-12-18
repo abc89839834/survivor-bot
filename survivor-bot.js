@@ -3799,6 +3799,8 @@
     syncBlackChatState();
     renderBlackScreenButton();
     if (blackScreenEnabled) {
+      parseWalletSilver();
+      parseCasinoCoins();
       updateBlackScreenStats(Date.now());
     }
   };
